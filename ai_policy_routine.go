@@ -147,7 +147,7 @@ func aiShellWorkingDirectory(command string) (string, bool) {
 // path so execution does not follow a symlink after the policy check.
 func aiShellReplaceWorkingDirectory(command, canonical string) (string, bool) {
 	parts, ok := aiShellSplitSafeAnd(command)
-	if !ok || len(parts) < 2 || strings.ContainsAny(canonical, "'\n\r\\x00") {
+	if !ok || len(parts) < 2 || strings.ContainsAny(canonical, "'\n\r\x00") {
 		return "", false
 	}
 	parts[0] = "cd '" + canonical + "'"
