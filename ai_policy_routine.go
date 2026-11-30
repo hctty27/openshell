@@ -221,16 +221,13 @@ func aiGoRoutineArgs(args []string) bool {
 }
 
 func aiNodeRoutineArgs(manager string, args []string) bool {
-	if len(args) == 0 {
+	if len(args) == 0 || aiRoutineHasGlobalInstallFlag(args) {
 		return false
 	}
 	sub := args[0]
 	switch sub {
 	case "install", "ci", "add", "i":
-		if aiRoutineHasGlobalInstallFlag(args) || aiRoutineHasExternalSource(args[1:]) {
-			return false
-		}
-		return true
+		return !aiRoutineHasExternalSource(args[1:])
 	case "test", "build", "lint", "check", "typecheck":
 		return true
 	case "run":
