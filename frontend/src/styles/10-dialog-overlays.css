@@ -137,7 +137,7 @@
 }
 .app-dialog__choice:hover .app-dialog__choice-arrow { transform: translateX(2px); }
 .app-dialog__choice--warning {
-  border-color: var(--warning-border);
+  border-color: color-mix(in srgb, var(--warning) 32%, var(--border));
 }
 .app-dialog__choice--warning .app-dialog__choice-icon {
   color: var(--warning);
