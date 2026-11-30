@@ -22,6 +22,7 @@ func TestAIToolApprovalAllowsRoutineProjectCommands(t *testing.T) {
 		"cd /srv/app && docker compose build",
 		"docker compose ps",
 		"docker compose logs --tail 100",
+		"docker build -f Dockerfile .",
 		"go test ./... | tail -20",
 	}
 	for _, command := range commands {
