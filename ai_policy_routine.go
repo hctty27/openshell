@@ -203,7 +203,9 @@ func aiShellRoutineStage(words []string) bool {
 			switch args[1] {
 			case "build":
 				return !aiRoutineHasLongRunningFlag(args)
-			case "ps", "logs", "images", "top", "ls", "port":
+			case "logs":
+				return !aiRoutineHasLongRunningFlag(args) && !aiRoutineHasFollowFlag(args)
+			case "ps", "images", "top", "ls", "port":
 				return !aiRoutineHasLongRunningFlag(args)
 			}
 		}
@@ -326,10 +328,19 @@ func aiRoutineHasExternalSource(args []string) bool {
 	return false
 }
 
+func aiRoutineHasFollowFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "-f" || arg == "--follow" {
+			return true
+		}
+	}
+	return false
+}
+
 func aiRoutineHasLongRunningFlag(args []string) bool {
 	for _, arg := range args {
 		switch strings.ToLower(arg) {
-		case "-f", "--follow", "--watch", "--watchall", "--watch-all", "--serve", "--open", "--dev", "--daemon":
+		case "--watch", "--watchall", "--watch-all", "--serve", "--open", "--dev", "--daemon":
 			return true
 		}
 	}
