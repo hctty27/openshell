@@ -110,22 +110,30 @@ func aiShellReadOnly(command string) bool {
 		return false
 	}
 	for _, words := range stages {
-		name := words[0]
-		dir := ""
-		if i := strings.LastIndexByte(name, '/'); i >= 0 {
-			dir, name = name[:i], name[i+1:]
-			if dir == "" {
-				dir = "/"
-			}
-		}
-		if !aiShellSafeCommandDirs[dir] || strings.ContainsAny(name, "*?[]=~") || !aiShellReadOnlyCommands[name] {
-			return false
-		}
-		if !aiShellReadOnlyArgs(name, words[1:]) {
+		if !aiShellReadOnlyWords(words) {
 			return false
 		}
 	}
 	return true
+}
+
+// aiShellReadOnlyWords validates one already-parsed pipeline stage.
+func aiShellReadOnlyWords(words []string) bool {
+	if len(words) == 0 {
+		return false
+	}
+	name := words[0]
+	dir := ""
+	if i := strings.LastIndexByte(name, '/'); i >= 0 {
+		dir, name = name[:i], name[i+1:]
+		if dir == "" {
+			dir = "/"
+		}
+	}
+	if !aiShellSafeCommandDirs[dir] || strings.ContainsAny(name, "*?[]=~") || !aiShellReadOnlyCommands[name] {
+		return false
+	}
+	return aiShellReadOnlyArgs(name, words[1:])
 }
 
 // aiShortFlags reports whether a short option group such as -tulpn contains
