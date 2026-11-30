@@ -49,21 +49,16 @@
 .sftp-editor-back {display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;height:26px;padding:0 8px;border:1px solid var(--border);border-radius:5px;color:var(--text-secondary);font-size:11px}
 .sftp-editor-back:hover {background:var(--hover);color:var(--text-primary)}
 .sftp-editor-back.active {background:var(--surface);color:var(--text-primary);border-color:var(--accent)}
-.sftp-editor-save-all {display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:0 0 auto;height:26px;padding:0 8px;border:1px solid var(--border);border-radius:5px;color:var(--text-secondary);font-size:11px;white-space:nowrap}
-.sftp-editor-save-all:hover:not(:disabled) {background:var(--hover);color:var(--text-primary)}
-.sftp-editor-save-all:disabled {opacity:.4;cursor:default}
-.sftp-editor-save-all-count {display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--accent-fill);color:var(--on-accent);font-size:10px;font-variant-numeric:tabular-nums}
 .sftp-editor-back:disabled {opacity:.45;cursor:default}
 .sftp-editor-tablist {display:flex;align-items:stretch;gap:3px;flex:1;min-width:0;height:100%;overflow-x:auto;overflow-y:hidden}
 .sftp-editor-tab {display:flex;align-items:center;gap:2px;flex:0 0 auto;max-width:220px;min-width:80px;border-bottom:2px solid transparent;color:var(--text-secondary)}
 .sftp-editor-tab.active {border-bottom-color:var(--accent-fill);background:var(--surface);color:var(--text-primary)}
 .sftp-editor-tab > button {display:inline-flex;align-items:center;gap:6px;min-width:0;height:100%;padding:0 6px;font-size:11px}
 .sftp-editor-tab > button:first-child {flex:1;overflow:hidden}
-.sftp-editor-tab > button:first-child > span:not(.sftp-editor-tab-dirty) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sftp-editor-tab > button:first-child > span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sftp-editor-tab-close {flex:0 0 auto;width:22px;justify-content:center;color:var(--text-muted)}
 .sftp-editor-tab-close:hover {color:var(--text-primary);background:var(--hover);border-radius:4px}
 .sftp-editor-tab button:disabled {opacity:.45;cursor:default}
-.sftp-editor-tab-dirty {color:var(--warning);font-size:9px}
 .sftp-editor-content {position:relative;display:flex;flex:1;min-height:0;min-width:0;overflow:hidden}
 .sftp-editor-tab-content {position:absolute;inset:0;display:flex;min-height:0;min-width:0;overflow:hidden}
 .sftp-editor-tab-pane {display:none;flex:1;min-height:0;min-width:0;overflow:hidden}
@@ -254,14 +249,18 @@
 
 .sftp-editor header strong {flex:1}
 .sftp-editor header strong > span:first-of-type {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sftp-editor-dirty {color:var(--accent);font-size:12px}
 .sftp-editor-tools {display:flex;align-items:center;gap:4px}
 .sftp-editor-tools button {display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:5px;color:var(--text-muted)}
 .sftp-editor-tools button:hover:not(:disabled) {background:var(--hover-bg);color:var(--text-primary)}
 .sftp-editor-tools button:disabled {opacity:.4}
 .sftp-cm-host {flex:1;min-height:0;min-width:0;background:var(--surface);overflow:hidden}
 .sftp-cm-host .cm-editor {height:100%;background:var(--surface);color:var(--text-primary);font:12px/1.6 'Cascadia Mono',Consolas,monospace}
-.sftp-cm-host .cm-scroller {overflow:auto;font-family:inherit}
+.sftp-cm-host .cm-scroller {
+  overflow: auto;
+  font-family: inherit;
+  /* Match the session list's global scrollbar while keeping editor text from shifting. */
+  scrollbar-gutter: stable;
+}
 .sftp-cm-host .cm-content {padding:9px 0;caret-color:var(--text-primary)}
 .sftp-cm-host .cm-line {padding:0 10px}
 .sftp-cm-host .cm-gutters {border-right:1px solid var(--border);background:var(--panel);color:var(--text-muted)}
