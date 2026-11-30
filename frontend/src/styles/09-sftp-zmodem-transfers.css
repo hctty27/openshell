@@ -256,10 +256,9 @@
 .sftp-cm-host {flex:1;min-height:0;min-width:0;background:var(--surface);overflow:hidden}
 .sftp-cm-host .cm-editor {height:100%;background:var(--surface);color:var(--text-primary);font:12px/1.6 'Cascadia Mono',Consolas,monospace}
 .sftp-cm-host .cm-scroller {
+  /* Same native scrollbar behavior as .session-list: no reserved gutter or custom scrollbar. */
   overflow: auto;
   font-family: inherit;
-  /* Match the session list's global scrollbar while keeping editor text from shifting. */
-  scrollbar-gutter: stable;
 }
 .sftp-cm-host .cm-content {padding:9px 0;caret-color:var(--text-primary)}
 .sftp-cm-host .cm-line {padding:0 10px}
