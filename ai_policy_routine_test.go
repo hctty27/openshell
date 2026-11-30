@@ -103,6 +103,9 @@ func TestAIShellRoutineOperationRejectsUnsafeShellForms(t *testing.T) {
 		"cd /srv/app && make --eval=evil test",
 		"cd /srv/app && make --directory=/tmp test",
 		"cd /srv/app && cargo test --manifest-path=/tmp/evil/Cargo.toml",
+		"go build -o /etc/cron.d/openshell ./...",
+		"cargo build --target-dir=/etc",
+		"docker build --output=type=local,dest=/etc .",
 		"cd /srv/app && cat README.md",
 	} {
 		if aiShellRoutineOperation(command) {
