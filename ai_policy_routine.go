@@ -188,10 +188,10 @@ func aiShellRoutineStage(words []string) bool {
 	case "cargo":
 		return aiCargoRoutineArgs(args)
 	case "mvn", "mvnw":
-		return !aiRoutineHasProtectedPathArg(args, "-Dproject.build.directory", "-DoutputDirectory", "-Dproject.build.outputDirectory") &&
+		return !aiRoutineHasFlag(args, "-Dproject.build.directory", "-DoutputDirectory", "-Dproject.build.outputDirectory") &&
 			aiRoutineGoalArgs(args, aiRoutineMavenGoals)
 	case "gradle", "gradlew":
-		return !aiRoutineHasProtectedPathArg(args, "-Dorg.gradle.project.buildDir", "-PbuildDir") &&
+		return !aiRoutineHasFlag(args, "-Dorg.gradle.project.buildDir", "-PbuildDir") &&
 			aiRoutineGoalArgs(args, aiRoutineGradleGoals)
 	case "make":
 		return aiRoutineGoalArgs(args, aiRoutineMakeTargets)
@@ -218,8 +218,7 @@ func aiShellRoutineStage(words []string) bool {
 }
 
 func aiGoRoutineArgs(args []string) bool {
-	if len(args) == 0 || aiRoutineHasFlag(args, "-exec", "-toolexec") ||
-		aiRoutineHasProtectedPathArg(args, "-o") {
+	if len(args) == 0 || aiRoutineHasFlag(args, "-exec", "-toolexec", "-o") {
 		return false
 	}
 	switch args[0] {
@@ -255,8 +254,7 @@ func aiNodeRoutineArgs(manager string, args []string) bool {
 }
 
 func aiCargoRoutineArgs(args []string) bool {
-	if len(args) == 0 || aiRoutineHasFlag(args, "--config", "--manifest-path") ||
-		aiRoutineHasProtectedPathArg(args, "--target-dir", "--out-dir") {
+	if len(args) == 0 || aiRoutineHasFlag(args, "--config", "--manifest-path", "--target-dir", "--out-dir") {
 		return false
 	}
 	switch args[0] {
@@ -298,25 +296,6 @@ func aiRoutineGoalArgs(args []string, allowed map[string]bool) bool {
 		found = true
 	}
 	return found
-}
-
-func aiRoutineHasProtectedPathArg(args []string, flags ...string) bool {
-	for i, arg := range args {
-		for _, flag := range flags {
-			if arg == flag && i+1 < len(args) && aiRoutinePathIsProtected(args[i+1]) {
-				return true
-			}
-			if strings.HasPrefix(arg, flag+"=") && aiRoutinePathIsProtected(strings.TrimPrefix(arg, flag+"=")) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func aiRoutinePathIsProtected(value string) bool {
-	value = strings.Trim(value, "'\"")
-	return aiPathIsSensitive(value) || aiWriteIsSystem(value)
 }
 
 func aiRoutineHasFlag(args []string, flags ...string) bool {
