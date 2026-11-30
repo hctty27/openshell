@@ -2,6 +2,10 @@
 
 ## 未发布
 
+## 1.0.43 — 2026-11-30
+
+- fix(sftp): match session scrollbar and remove save-all UI
+
 ## 1.0.42 — 2026-11-30
 
 - fix(sftp): stabilize editor tab bar and scrollbar
