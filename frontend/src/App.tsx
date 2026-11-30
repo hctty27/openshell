@@ -245,6 +245,7 @@ function Workspace({ initialState }: { initialState: AppState }) {
   const [fingerprintActionPending, setFingerprintActionPending] = useState(false);
   const [sessionPanels, setSessionPanels] = useState<Record<string, "sftp" | "terminalAI" | null>>({});
   const [terminalAIMounted, setTerminalAIMounted] = useState<Record<string, boolean>>({});
+  const [sftpMountedTabs, setSFTPMountedTabs] = useState<Record<string, boolean>>({});
   const [workspaceSFTPWidth, setWorkspaceSFTPWidth] = useState(
     normalizeWorkspacePanelWidth(initialState.workspaceSFTPWidth, "sftp"),
   );
@@ -1437,6 +1438,7 @@ function Workspace({ initialState }: { initialState: AppState }) {
                   disabled={active?.status !== "connected"}
                   onClick={() => {
                     if (!active) return;
+                    setSFTPMountedTabs(old => old[active.id] ? old : { ...old, [active.id]: true });
                     setSessionPanels(old => ({
                       ...old,
                       [active.id]: old[active.id] === "sftp" ? null : "sftp",
@@ -1614,7 +1616,7 @@ function Workspace({ initialState }: { initialState: AppState }) {
                 <aside key={tab.id} className="workspace-file-panel"
                   aria-label={tr("sftp:fileManager")} aria-hidden={!visible}
                   style={visible ? { "--workspace-panel-width": `${workspaceSFTPWidth}px` } as CSSProperties : { display: "none" }}>
-                  {visible && (
+                  {sftpMountedTabs[tab.id] && (
                     <>
                     <div className="workspace-panel-resize-handle" role="separator" tabIndex={0}
                       aria-label={tr("sftp:resizePanelWidth")} aria-orientation="vertical"
@@ -1629,7 +1631,7 @@ function Workspace({ initialState }: { initialState: AppState }) {
                       terminalDirectory={tab.cwdReported ? tab.cwd : undefined}
                       onRemoteDirectoryChange={directory => {
                         remoteUploadDirs.current[tab.id] = directory;
-                      }} hideTaskQueue />
+                      }} workspaceVisible={visible} hideTaskQueue />
                     </>
                   )}
 

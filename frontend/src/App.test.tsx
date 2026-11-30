@@ -153,7 +153,8 @@ test("global AI pin survives SFTP and terminal AI panel switching", async () => 
   const pinned = () => !dock.classList.contains("ai-dock--auto");
   expect(pinned()).toBe(true);
   fireEvent.click(screen.getByTitle("打开 SFTP 文件管理"));
-  expect(screen.getByTestId("sftp-panel-stub")).toBeTruthy();
+  const sftpPanel = screen.getByTestId("sftp-panel-stub");
+  const sftpAside = sftpPanel.closest<HTMLElement>(".workspace-file-panel")!;
   expect(pinned()).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "自动隐藏 AI 栏" }));
   expect(pinned()).toBe(false);
@@ -164,14 +165,17 @@ test("global AI pin survives SFTP and terminal AI panel switching", async () => 
   fireEvent.click(screen.getByRole("button", { name: "固定 AI 栏" }));
   expect(pinned()).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "终端 AI" }));
-  expect(screen.queryByTestId("sftp-panel-stub")).toBeNull();
+  expect(screen.getByTestId("sftp-panel-stub")).toBe(sftpPanel);
+  expect(sftpAside.getAttribute("aria-hidden")).toBe("true");
   expect(screen.getByRole("complementary", { name: "终端 AI" })).toBeTruthy();
   expect(pinned()).toBe(true);
   fireEvent.click(screen.getByTitle("打开 SFTP 文件管理"));
-  expect(screen.getByTestId("sftp-panel-stub")).toBeTruthy();
+  expect(screen.getByTestId("sftp-panel-stub")).toBe(sftpPanel);
+  expect(sftpAside.getAttribute("aria-hidden")).toBe("false");
   expect(pinned()).toBe(true);
   fireEvent.click(screen.getByTitle("关闭文件侧栏"));
-  expect(screen.queryByTestId("sftp-panel-stub")).toBeNull();
+  expect(screen.getByTestId("sftp-panel-stub")).toBe(sftpPanel);
+  expect(sftpAside.getAttribute("aria-hidden")).toBe("true");
   expect(pinned()).toBe(true);
 });
 
@@ -846,6 +850,29 @@ test("SFTP opens beside the existing terminal and can close without reconnecting
   expect(screen.getByText("native.bin")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "取消传输" }));
   await waitFor(() => expect(api.CancelNativeZmodemInteractiveTransfer).toHaveBeenCalledWith(ref));
+});
+
+
+test("SFTP workspace stays mounted when its panel is hidden and reopened", async () => {
+  vi.mocked(api.Connect).mockClear();
+  vi.mocked(api.State).mockResolvedValueOnce({
+    sessions: [{
+      id: "sftp-persist-id", groupId: "", name: "sftp-persist", host: "sftp.example.com",
+      port: 22, username: "root", authType: "key", privateKeyPath: "", credentialRef: "saved",
+    }],
+    groups: [], fontSize: "14", language: "zh-CN", version: "test",
+  });
+  await act(async () => { render(<App />); });
+  fireEvent.click(screen.getByTitle("打开会话列表"));
+  fireEvent.doubleClick(screen.getByRole("button", { name: "选择会话 sftp-persist" }));
+  await waitFor(() => expect(api.Connect).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByTitle("打开 SFTP 文件管理"));
+  const panel = screen.getByTestId("sftp-panel-stub");
+  fireEvent.click(screen.getByTitle("关闭文件侧栏"));
+  expect(panel.isConnected).toBe(true);
+  fireEvent.click(screen.getByTitle("打开 SFTP 文件管理"));
+  expect(screen.getByTestId("sftp-panel-stub")).toBe(panel);
+  expect(api.Connect).toHaveBeenCalledTimes(1);
 });
 
 test("closing an untouched connected tab does not prompt", async () => {
