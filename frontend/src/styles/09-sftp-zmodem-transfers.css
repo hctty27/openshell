@@ -48,6 +48,11 @@
 .sftp-editor-tabbar {display:flex;align-items:center;gap:6px;flex:0 0 36px;min-width:0;height:36px;padding:0 8px;border-bottom:1px solid var(--border);background:var(--panel)}
 .sftp-editor-back {display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;height:26px;padding:0 8px;border:1px solid var(--border);border-radius:5px;color:var(--text-secondary);font-size:11px}
 .sftp-editor-back:hover {background:var(--hover);color:var(--text-primary)}
+.sftp-editor-back.active {background:var(--surface);color:var(--text-primary);border-color:var(--accent)}
+.sftp-editor-save-all {display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:0 0 auto;height:26px;padding:0 8px;border:1px solid var(--border);border-radius:5px;color:var(--text-secondary);font-size:11px;white-space:nowrap}
+.sftp-editor-save-all:hover:not(:disabled) {background:var(--hover);color:var(--text-primary)}
+.sftp-editor-save-all:disabled {opacity:.4;cursor:default}
+.sftp-editor-save-all-count {display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--accent-fill);color:var(--on-accent);font-size:10px;font-variant-numeric:tabular-nums}
 .sftp-editor-back:disabled {opacity:.45;cursor:default}
 .sftp-editor-tablist {display:flex;align-items:stretch;gap:3px;flex:1;min-width:0;height:100%;overflow-x:auto;overflow-y:hidden}
 .sftp-editor-tab {display:flex;align-items:center;gap:2px;flex:0 0 auto;max-width:220px;min-width:80px;border-bottom:2px solid transparent;color:var(--text-secondary)}

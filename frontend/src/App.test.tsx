@@ -848,6 +848,29 @@ test("SFTP opens beside the existing terminal and can close without reconnecting
   await waitFor(() => expect(api.CancelNativeZmodemInteractiveTransfer).toHaveBeenCalledWith(ref));
 });
 
+
+test("SFTP workspace stays mounted when its panel is hidden and reopened", async () => {
+  vi.mocked(api.Connect).mockClear();
+  vi.mocked(api.State).mockResolvedValueOnce({
+    sessions: [{
+      id: "sftp-persist-id", groupId: "", name: "sftp-persist", host: "sftp.example.com",
+      port: 22, username: "root", authType: "key", privateKeyPath: "", credentialRef: "saved",
+    }],
+    groups: [], fontSize: "14", language: "zh-CN", version: "test",
+  });
+  await act(async () => { render(<App />); });
+  fireEvent.click(screen.getByTitle("打开会话列表"));
+  fireEvent.doubleClick(screen.getByRole("button", { name: "选择会话 sftp-persist" }));
+  await waitFor(() => expect(api.Connect).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByTitle("打开 SFTP 文件管理"));
+  const panel = screen.getByTestId("sftp-panel-stub");
+  fireEvent.click(screen.getByTitle("关闭文件侧栏"));
+  expect(panel.isConnected).toBe(true);
+  fireEvent.click(screen.getByTitle("打开 SFTP 文件管理"));
+  expect(screen.getByTestId("sftp-panel-stub")).toBe(panel);
+  expect(api.Connect).toHaveBeenCalledTimes(1);
+});
+
 test("closing an untouched connected tab does not prompt", async () => {
   vi.mocked(api.Connect).mockClear();
   vi.mocked(api.CloseTab).mockClear();
