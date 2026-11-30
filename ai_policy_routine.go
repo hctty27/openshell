@@ -191,7 +191,7 @@ func aiShellRoutineStage(words []string) bool {
 		return !aiRoutineHasProtectedPathArg(args, "-Dproject.build.directory", "-DoutputDirectory", "-Dproject.build.outputDirectory") &&
 			aiRoutineGoalArgs(args, aiRoutineMavenGoals)
 	case "gradle", "gradlew":
-		return !aiRoutineHasProtectedPathArg(args, "-Dorg.gradle.project.buildDir", "-Dorg.gradle.project.buildDir") &&
+		return !aiRoutineHasProtectedPathArg(args, "-Dorg.gradle.project.buildDir", "-PbuildDir") &&
 			aiRoutineGoalArgs(args, aiRoutineGradleGoals)
 	case "make":
 		return aiRoutineGoalArgs(args, aiRoutineMakeTargets)
