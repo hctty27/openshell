@@ -23,6 +23,10 @@ func TestAIToolApprovalAllowsRoutineProjectCommands(t *testing.T) {
 		"docker compose ps",
 		"docker compose logs --tail 100",
 		"docker build -f Dockerfile .",
+		"cd /srv/app && tsc --noEmit",
+		"cd /srv/app && eslint .",
+		"cd /srv/app && prettier --check .",
+		"cd /srv/app && ruff check .",
 		"go test ./... | tail -20",
 	}
 	for _, command := range commands {
@@ -104,6 +108,11 @@ func TestAIShellRoutineOperationRejectsUnsafeShellForms(t *testing.T) {
 		"cd /srv/app && make --eval=evil test",
 		"cd /srv/app && make --directory=/tmp test",
 		"cd /srv/app && cargo test --manifest-path=/tmp/evil/Cargo.toml",
+		"cd /srv/app && tsc",
+		"cd /srv/app && tsc --noEmit=false",
+		"cd /srv/app && eslint --fix .",
+		"cd /srv/app && prettier --write .",
+		"cd /srv/app && ruff check --fix .",
 		"go build -o /etc/cron.d/openshell ./...",
 		"go build -o ./bin/openshell ./...",
 		"cargo build --target-dir=/etc",
