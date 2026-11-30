@@ -40,7 +40,7 @@ func TestAIToolApprovalIgnoresModelOptOut(t *testing.T) {
 		{"review", "ssh_exec", "", "systemctl status nginx", "", false, false, ""},
 		{"review", "ssh_exec", "", "journalctl -u nginx -n 50 --no-pager 2>/dev/null", "", false, false, ""},
 		{"review", "ssh_exec", "", "ls *.log", "", false, false, ""},
-		// The model may add a prompt when it identifies context-specific risk.
+		// Verified read-only operations are exempt from model-added prompts.
 		{"review", "ssh_exec", "", "df -h", "", true, false, ""},
 		// Automatic mode keeps destructive, sensitive, unknown and unverified
 		// shell operations gated; recognized project workflows are handled below.
