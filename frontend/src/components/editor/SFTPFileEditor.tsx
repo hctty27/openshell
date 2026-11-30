@@ -169,7 +169,7 @@ export default function SFTPFileEditor({
   return (
     <section className="sftp-editor">
         <header>
-          <strong title={path}><FileText size={15} /><span>{path}</span>{dirty && <span className="sftp-editor-dirty" title={t("sftp:editorUnsaved")}>●</span>}</strong>
+          <strong title={path}><FileText size={15} /><span>{path}</span></strong>
           <div className="sftp-editor-tools">
             <button type="button" title={t("sftp:editorSearchReplace")} onClick={() => { const view = viewRef.current; if (view) openSearchPanel(view); }}><Search size={16} /></button>
             <button type="button" title={t("sftp:saveFile")} disabled={saving || !dirty} onClick={() => onSave(serializeLineEndings(viewRef.current?.state.doc.toString() ?? normalizeLineEndings(initialRef.current), originalLineEnding))}><Save size={16} /></button>

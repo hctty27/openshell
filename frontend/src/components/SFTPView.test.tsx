@@ -550,7 +550,7 @@ test("docked editor shell stays mounted while loading and after content arrives"
   expect(dock.className).toBe(initialClassName);
 });
 
-test("SFTP editor tabs retain independent drafts while switching between remote files", async () => {
+test("SFTP editor tabs retain independent drafts without save-all controls or dirty markers", async () => {
   const config: SFTPDocument = { path: "/root/config.yaml", content: "config original", revision: "config-r1", size: 14 };
   const nginx: SFTPDocument = { path: "/root/nginx.conf", content: "nginx original", revision: "nginx-r1", size: 14 };
   vi.mocked(api.SFTPList).mockImplementation(async (_ref, side) => side === "remote" ? [file("config.yaml", config.path), file("nginx.conf", nginx.path)] : []);
@@ -563,6 +563,8 @@ test("SFTP editor tabs retain independent drafts while switching between remote 
     return element;
   });
   fireEvent.change(configDraft!, { target: { value: "config edited" } });
+  expect(document.querySelector(".sftp-editor-save-all")).toBeNull();
+  expect(document.querySelector(".sftp-editor-tab-dirty")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: t("sftp:fileManager") }));
   fireEvent.doubleClick((await screen.findByText("nginx.conf")).closest('[role="listitem"]')!);
   const nginxDraft = await waitFor(() => {
@@ -596,71 +598,6 @@ test("SFTP browser tab keeps editor tabs and CodeMirror drafts mounted", async (
   expect(draft.value).toBe("config edited");
   expect(document.querySelector(".sftp-browser-workspace")?.hasAttribute("hidden")).toBe(true);
 });
-
-test("Save All saves every dirty SFTP document sequentially", async () => {
-  const config: SFTPDocument = { path: "/root/config.yaml", content: "config original", revision: "config-r1", size: 14 };
-  const nginx: SFTPDocument = { path: "/root/nginx.conf", content: "nginx original", revision: "nginx-r1", size: 14 };
-  vi.mocked(api.SFTPList).mockImplementation(async (_ref, side) => side === "remote"
-    ? [file("config.yaml", config.path), file("nginx.conf", nginx.path)] : []);
-  vi.mocked(api.SFTPReadRemoteTextRequest).mockImplementation(async (_ref, path) => path === config.path ? config : nginx);
-  vi.mocked(api.SFTPSaveRemoteText).mockImplementation(async (_ref, path, _revision, content) => ({
-    ...(path === config.path ? config : nginx), content, revision: path === config.path ? "config-r2" : "nginx-r2", size: content.length,
-  }));
-  render(<DialogProvider><SFTPView refID={ref} onNotice={vi.fn()}/></DialogProvider>);
-  fireEvent.doubleClick((await screen.findByText("config.yaml")).closest('[role="listitem"]')!);
-  const configDraft = await waitFor(() => {
-    const element = document.querySelector<HTMLTextAreaElement>('[data-editor-path="/root/config.yaml"] [data-testid="sftp-edit-draft"]');
-    if (!element) throw new Error("config editor draft did not mount");
-    return element;
-  });
-  fireEvent.change(configDraft, { target: { value: "config edited" } });
-  fireEvent.click(screen.getByRole("button", { name: t("sftp:fileManager") }));
-  fireEvent.doubleClick((await screen.findByText("nginx.conf")).closest('[role="listitem"]')!);
-  const nginxDraft = await waitFor(() => {
-    const element = document.querySelector<HTMLTextAreaElement>('[data-editor-path="/root/nginx.conf"] [data-testid="sftp-edit-draft"]');
-    if (!element) throw new Error("nginx editor draft did not mount");
-    return element;
-  });
-  fireEvent.change(nginxDraft, { target: { value: "nginx edited" } });
-  fireEvent.click(screen.getByRole("button", { name: /保存全部/ }));
-  await waitFor(() => expect(api.SFTPSaveRemoteText).toHaveBeenCalledTimes(2));
-  expect(api.SFTPSaveRemoteText).toHaveBeenNthCalledWith(1, ref, config.path, config.revision, "config edited");
-  expect(api.SFTPSaveRemoteText).toHaveBeenNthCalledWith(2, ref, nginx.path, nginx.revision, "nginx edited");
-  await waitFor(() => expect(document.querySelectorAll(".sftp-editor-tab-dirty")).toHaveLength(0));
-});
-
-test("Save All continues after one file fails and leaves only that file dirty", async () => {
-  const config: SFTPDocument = { path: "/root/config.yaml", content: "config original", revision: "config-r1", size: 14 };
-  const nginx: SFTPDocument = { path: "/root/nginx.conf", content: "nginx original", revision: "nginx-r1", size: 14 };
-  vi.mocked(api.SFTPList).mockImplementation(async (_ref, side) => side === "remote"
-    ? [file("config.yaml", config.path), file("nginx.conf", nginx.path)] : []);
-  vi.mocked(api.SFTPReadRemoteTextRequest).mockImplementation(async (_ref, path) => path === config.path ? config : nginx);
-  vi.mocked(api.SFTPSaveRemoteText).mockImplementation(async (_ref, path, _revision, content) => {
-    if (path === config.path) throw new Error("remote revision conflict");
-    return { ...nginx, content, revision: "nginx-r2", size: content.length };
-  });
-  render(<DialogProvider><SFTPView refID={ref} onNotice={vi.fn()}/></DialogProvider>);
-  fireEvent.doubleClick((await screen.findByText("config.yaml")).closest('[role="listitem"]')!);
-  const configDraft = await waitFor(() => {
-    const element = document.querySelector<HTMLTextAreaElement>('[data-editor-path="/root/config.yaml"] [data-testid="sftp-edit-draft"]');
-    if (!element) throw new Error("config editor draft did not mount");
-    return element;
-  });
-  fireEvent.change(configDraft, { target: { value: "config edited" } });
-  fireEvent.click(screen.getByRole("button", { name: t("sftp:fileManager") }));
-  fireEvent.doubleClick((await screen.findByText("nginx.conf")).closest('[role="listitem"]')!);
-  const nginxDraft = await waitFor(() => {
-    const element = document.querySelector<HTMLTextAreaElement>('[data-editor-path="/root/nginx.conf"] [data-testid="sftp-edit-draft"]');
-    if (!element) throw new Error("nginx editor draft did not mount");
-    return element;
-  });
-  fireEvent.change(nginxDraft, { target: { value: "nginx edited" } });
-  fireEvent.click(screen.getByRole("button", { name: /保存全部/ }));
-  await waitFor(() => expect(api.SFTPSaveRemoteText).toHaveBeenCalledTimes(2));
-  await waitFor(() => expect(document.querySelectorAll(".sftp-editor-tab-dirty")).toHaveLength(1));
-  expect(document.querySelector('[data-editor-path="/root/config.yaml"] [data-testid="sftp-edit-dirty"]')?.textContent).toBe("dirty");
-});
-
 
 test("hidden SFTP workspace deactivates editors without unmounting their drafts", async () => {
   const config: SFTPDocument = { path: "/root/config.yaml", content: "config original", revision: "config-r1", size: 14 };
