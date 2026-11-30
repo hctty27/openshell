@@ -159,10 +159,10 @@ func aiLooksNumeric(s string) bool {
 	return true
 }
 
-// aiShellReadOnlyCommands are the only programs that may run without
-// approval, in both modes (see aiShellReadOnly for the argument checks).
-// Anything outside this list, or using shell features such as redirection,
-// command substitution or chaining, requires approval.
+// aiShellReadOnlyCommands are the programs permitted for verified
+// read-only inspection (see aiShellReadOnly for argument checks). A separate,
+// narrow policy admits recognized project build/test workflows; arbitrary
+// commands and shell syntax remain approval-gated.
 var aiShellReadOnlyCommands = map[string]bool{
 	"ls": true, "pwd": true, "whoami": true, "id": true, "hostname": true, "uname": true,
 	"uptime": true, "date": true, "df": true, "du": true, "free": true, "ps": true,
