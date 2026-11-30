@@ -541,7 +541,7 @@ func (a *App) executeAITool(ctx context.Context, taskID string, call store.AIToo
 	// Approval is decided by OpenShell. The model's needs_confirmation flag can
 	// only add a confirmation step, never remove one required by policy.
 	policy := aiToolApproval(mode, call.Function.Name, program, args.Command, args.Path, args.NeedsConfirmation)
-	if workingDirectoryNeedsApproval { policy = aiApprovalPolicy{true, "unverified"} }
+	if workingDirectoryNeedsApproval && !policy.Required { policy = aiApprovalPolicy{true, "unverified"} }
 	if sftpTool {
 		policy = aiSFTPApprovalPolicy(mode, call.Function.Name, args.Path, canonicalPath, sftpLinked, args.NeedsConfirmation)
 	}
