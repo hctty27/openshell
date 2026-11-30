@@ -195,7 +195,15 @@ func aiShellRoutineStage(words []string) bool {
 			aiRoutineGoalArgs(args, aiRoutineGradleGoals)
 	case "make":
 		return aiRoutineGoalArgs(args, aiRoutineMakeTargets)
-	case "pytest", "vitest", "jest", "playwright", "tsc", "eslint", "prettier", "ruff", "mypy", "phpunit", "ctest":
+	case "tsc":
+		return aiRoutineHasExactFlag(args, "--noEmit") && !aiRoutineHasLongRunningFlag(args)
+	case "eslint":
+		return !aiRoutineHasFlag(args, "--fix") && !aiRoutineHasLongRunningFlag(args)
+	case "prettier":
+		return !aiRoutineHasFlag(args, "--write", "-w") && !aiRoutineHasLongRunningFlag(args)
+	case "ruff":
+		return !aiRoutineHasFlag(args, "--fix") && !aiRoutineHasLongRunningFlag(args)
+	case "pytest", "vitest", "jest", "playwright", "mypy", "phpunit", "ctest":
 		return len(args) == 0 || !aiRoutineHasLongRunningFlag(args)
 	case "docker", "podman":
 		if len(args) > 0 && args[0] == "build" {
@@ -296,6 +304,15 @@ func aiRoutineGoalArgs(args []string, allowed map[string]bool) bool {
 		found = true
 	}
 	return found
+}
+
+func aiRoutineHasExactFlag(args []string, flag string) bool {
+	for i, arg := range args {
+		if arg == flag && (i+1 >= len(args) || strings.ToLower(args[i+1]) != "false") {
+			return true
+		}
+	}
+	return false
 }
 
 func aiRoutineHasFlag(args []string, flags ...string) bool {
