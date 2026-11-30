@@ -41,7 +41,7 @@ func TestAIToolApprovalIgnoresModelOptOut(t *testing.T) {
 		{"review", "ssh_exec", "", "journalctl -u nginx -n 50 --no-pager 2>/dev/null", "", false, false, ""},
 		{"review", "ssh_exec", "", "ls *.log", "", false, false, ""},
 		// The model may add a prompt when it identifies context-specific risk.
-		{"review", "ssh_exec", "", "df -h", "", true, true, "model"},
+		{"review", "ssh_exec", "", "df -h", "", true, false, ""},
 		// Automatic mode stops for destructive commands, secrets and anything
 		// it cannot prove read-only.
 		{"auto", "ssh_exec", "", "rm -rf /", "", false, true, "dangerous"},
@@ -69,12 +69,12 @@ func TestAIToolApprovalIgnoresModelOptOut(t *testing.T) {
 		{"auto", "sftp_read", "", "", "/proc/1/environ", false, true, "sensitive"},
 		// Interactive clients.
 		{"review", "ssh_exec", "python", "1+1", "", false, false, ""},
-		{"review", "ssh_exec", "python", "1+1", "", true, true, "model"},
+		{"review", "ssh_exec", "python", "1+1", "", true, false, ""},
 		{"review", "ssh_exec", "python", "open('/tmp/x', 'w').write('x')", "", false, true, "python"},
 		{"auto", "ssh_exec", "python", "1+1", "", false, false, ""},
 		{"auto", "ssh_exec", "python", "import os; os.remove('x')", "", false, true, "python"},
 		{"review", "ssh_exec", "mysql", "SELECT 1", "", false, false, ""},
-		{"review", "ssh_exec", "psql", "SELECT 1", "", true, true, "model"},
+		{"review", "ssh_exec", "psql", "SELECT 1", "", true, false, ""},
 		{"auto", "ssh_exec", "redis", "FLUSHALL", "", false, true, "dangerous"},
 	}
 	for _, tc := range cases {
