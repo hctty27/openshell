@@ -20,6 +20,8 @@ func TestAIToolApprovalAllowsRoutineProjectCommands(t *testing.T) {
 		"cd /srv/app && ./gradlew test",
 		"cd /srv/app && make build",
 		"cd /srv/app && docker compose build",
+		"docker compose ps",
+		"docker compose logs --tail 100",
 		"go test ./... | tail -20",
 	}
 	for _, command := range commands {
@@ -90,6 +92,8 @@ func TestAIShellRoutineOperationRejectsUnsafeShellForms(t *testing.T) {
 		"cd relative && go test ./...",
 		"cd /etc && go test ./...",
 		"cd /srv/app && npm install -g vite",
+		"docker compose logs -f",
+		"docker compose logs --follow",
 		"cd /srv/app && npm run build --script-shell=/bin/bash",
 		"cd /srv/app && go test ./... -exec=sh",
 		"cd /srv/app && cargo test --config=build.rustc-wrapper=evil",
