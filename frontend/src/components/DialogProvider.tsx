@@ -12,8 +12,14 @@ import {
   type PropsWithChildren,
 } from "react";
 import {
+  ChevronRight,
+  FileCheck,
+  FileMinus,
+  FileWarning,
+  Files,
   FolderPlus,
   Info,
+  ListX,
   Pencil,
   ShieldAlert,
   Trash2,
@@ -39,9 +45,13 @@ export interface InputDialogOptions {
   confirmLabel?: DisplayText;
 }
 
+export type ChoiceDialogIcon = "file-check" | "files" | "file-minus" | "list-x";
+
 export interface ChoiceDialogOption {
   value: string;
   label: DisplayText;
+  description?: DisplayText;
+  icon?: ChoiceDialogIcon;
   tone?: "default" | "primary" | "warning";
 }
 
@@ -116,11 +126,13 @@ function DialogContent({
     ? (options as InputDialogOptions).icon === "rename"
       ? Pencil
       : FolderPlus
-    : tone === "danger"
-      ? Trash2
-      : tone === "warning"
-        ? ShieldAlert
-        : Info;
+    : isChoice
+      ? FileWarning
+      : tone === "danger"
+        ? Trash2
+        : tone === "warning"
+          ? ShieldAlert
+          : Info;
 
   const complete = (result: boolean | string | null) => {
     if (finished.current) return;
@@ -152,7 +164,7 @@ function DialogContent({
 
   return (
     <ModalSurface
-      className={"app-dialog app-dialog--" + tone}
+      className={"app-dialog app-dialog--" + tone + (isChoice ? " app-dialog--choice" : "")}
       role={tone === "danger" ? "alertdialog" : "dialog"}
       aria-labelledby={titleID}
       aria-describedby={description ? descriptionID : undefined}
@@ -186,7 +198,7 @@ function DialogContent({
               {description}
             </p>
           )}
-          {request.kind === "input" ? (
+          {request.kind === "input" && (
             <label className="app-dialog__field">
               <span>{renderMessage(request.options.label)}</span>
               <input
@@ -202,7 +214,8 @@ function DialogContent({
                 autoFocus
               />
             </label>
-          ) : preview !== undefined ? (
+          )}
+          {preview !== undefined && (
             <div className="app-dialog__preview">
               <pre>
                 {preview.length > 4000
@@ -217,20 +230,44 @@ function DialogContent({
                 </small>
               )}
             </div>
-          ) : null}
+          )}
+          {isChoice && (
+            <div
+              className="app-dialog__choices"
+              role="group"
+              aria-label={renderMessage(options.title)}
+            >
+              {request.options.choices.map(choice => {
+                const ChoiceIcon = choice.icon === "files"
+                  ? Files
+                  : choice.icon === "file-minus"
+                    ? FileMinus
+                    : choice.icon === "list-x"
+                      ? ListX
+                      : FileCheck;
+                return (
+                  <button
+                    key={choice.value}
+                    type="button"
+                    className={"app-dialog__choice" + (choice.tone ? " app-dialog__choice--" + choice.tone : "")}
+                    onClick={() => complete(choice.value)}
+                  >
+                    <span className="app-dialog__choice-icon" aria-hidden="true">
+                      <ChoiceIcon size={17} />
+                    </span>
+                    <span className="app-dialog__choice-copy">
+                      <strong>{renderMessage(choice.label)}</strong>
+                      {choice.description && <small>{renderMessage(choice.description)}</small>}
+                    </span>
+                    <ChevronRight className="app-dialog__choice-arrow" size={16} aria-hidden="true" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
         {isChoice ? (
-          <div className="app-dialog__actions app-dialog__actions--choices">
-            {request.options.choices.map(choice => (
-              <button
-                key={choice.value}
-                type="button"
-                className={"app-dialog__choice" + (choice.tone ? " app-dialog__choice--" + choice.tone : "")}
-                onClick={() => complete(choice.value)}
-              >
-                {renderMessage(choice.label)}
-              </button>
-            ))}
+          <div className="app-dialog__actions app-dialog__actions--choice-footer">
             <button
               type="button"
               ref={cancelRef}
