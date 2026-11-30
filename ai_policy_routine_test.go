@@ -100,6 +100,7 @@ func TestAIShellRoutineOperationRejectsUnsafeShellForms(t *testing.T) {
 		"cd /srv/app && cargo test --config=build.rustc-wrapper=evil",
 		"cd /srv/app && gradle --init-script=evil.gradle test",
 		"cd /srv/app && gradle -b evil.gradle test",
+		"cd /srv/app && gradle -PbuildDir=/etc test",
 		"cd /srv/app && make --eval=evil test",
 		"cd /srv/app && make --directory=/tmp test",
 		"cd /srv/app && cargo test --manifest-path=/tmp/evil/Cargo.toml",
