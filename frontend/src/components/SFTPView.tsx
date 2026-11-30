@@ -448,10 +448,31 @@ export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteD
               preview: conflicts.length > 1 ? conflictPreview : undefined,
               cancelLabel: t("sftp:cancelTransferBatch"),
               choices: [
-                { value: "overwrite", label: t("sftp:overwriteCurrent") },
-                { value: "overwrite-all", label: t("sftp:overwriteAll"), tone: "primary" },
-                { value: "skip", label: t("sftp:skipCurrent") },
-                { value: "skip-all", label: t("sftp:skipAll") },
+                {
+                  value: "overwrite",
+                  label: t("sftp:overwriteCurrent"),
+                  description: t("sftp:overwriteCurrentDescription"),
+                  icon: "file-check",
+                },
+                {
+                  value: "overwrite-all",
+                  label: t("sftp:overwriteAll"),
+                  description: t("sftp:overwriteAllDescription"),
+                  icon: "files",
+                  tone: "warning",
+                },
+                {
+                  value: "skip",
+                  label: t("sftp:skipCurrent"),
+                  description: t("sftp:skipCurrentDescription"),
+                  icon: "file-minus",
+                },
+                {
+                  value: "skip-all",
+                  label: t("sftp:skipAll"),
+                  description: t("sftp:skipAllDescription"),
+                  icon: "list-x",
+                },
               ],
             });
             if (choice === null) return;
