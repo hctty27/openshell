@@ -86,6 +86,7 @@ func TestAIShellRoutineOperationRejectsUnsafeShellForms(t *testing.T) {
 		"cd /srv/app && bash ./script.sh",
 		"cd /srv/app && go test ./...; rm -rf data",
 		"cd /srv/app && go test ./... || true",
+		"go test ./... && go vet ./...",
 		"cd relative && go test ./...",
 		"cd /etc && go test ./...",
 		"cd /srv/app && npm install -g vite",
