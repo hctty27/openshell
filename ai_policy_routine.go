@@ -32,18 +32,20 @@ func aiShellRoutineOperation(command string) bool {
 	if !ok || len(parts) == 0 {
 		return false
 	}
-	for i, part := range parts {
-		stages, parsed := aiShellSimpleParse(part)
-		if !parsed {
+	// Chaining is accepted only when it begins with one verified absolute
+	// working directory. Do not turn arbitrary "cmd && cmd" sequences into
+	// a general shell-chain allowlist.
+	start := 0
+	if len(parts) > 1 {
+		stages, parsed := aiShellSimpleParse(parts[0])
+		if !parsed || len(stages) != 1 || !aiShellSafeWorkingDirectory(stages[0]) {
 			return false
 		}
-		if i == 0 && len(stages) == 1 && len(stages[0]) > 0 && path.Base(stages[0][0]) == "cd" {
-			if len(parts) == 1 || !aiShellSafeWorkingDirectory(stages[0]) {
-				return false
-			}
-			continue
-		}
-		if aiShellFileAccessNeedsApproval(part) {
+		start = 1
+	}
+	for _, part := range parts[start:] {
+		stages, parsed := aiShellSimpleParse(part)
+		if !parsed || aiShellFileAccessNeedsApproval(part) {
 			return false
 		}
 		for _, words := range stages {
