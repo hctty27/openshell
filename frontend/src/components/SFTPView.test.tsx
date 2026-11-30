@@ -608,11 +608,19 @@ test("Save All saves every dirty SFTP document sequentially", async () => {
   }));
   render(<DialogProvider><SFTPView refID={ref} onNotice={vi.fn()}/></DialogProvider>);
   fireEvent.doubleClick((await screen.findByText("config.yaml")).closest('[role="listitem"]')!);
-  const configDraft = document.querySelector<HTMLTextAreaElement>('[data-editor-path="/root/config.yaml"] [data-testid="sftp-edit-draft"]')!;
+  const configDraft = await waitFor(() => {
+    const element = document.querySelector<HTMLTextAreaElement>('[data-editor-path="/root/config.yaml"] [data-testid="sftp-edit-draft"]');
+    if (!element) throw new Error("config editor draft did not mount");
+    return element;
+  });
   fireEvent.change(configDraft, { target: { value: "config edited" } });
   fireEvent.click(screen.getByRole("button", { name: t("sftp:fileManager") }));
   fireEvent.doubleClick((await screen.findByText("nginx.conf")).closest('[role="listitem"]')!);
-  const nginxDraft = document.querySelector<HTMLTextAreaElement>('[data-editor-path="/root/nginx.conf"] [data-testid="sftp-edit-draft"]')!;
+  const nginxDraft = await waitFor(() => {
+    const element = document.querySelector<HTMLTextAreaElement>('[data-editor-path="/root/nginx.conf"] [data-testid="sftp-edit-draft"]');
+    if (!element) throw new Error("nginx editor draft did not mount");
+    return element;
+  });
   fireEvent.change(nginxDraft, { target: { value: "nginx edited" } });
   fireEvent.click(screen.getByRole("button", { name: /保存全部/ }));
   await waitFor(() => expect(api.SFTPSaveRemoteText).toHaveBeenCalledTimes(2));
@@ -633,11 +641,19 @@ test("Save All continues after one file fails and leaves only that file dirty", 
   });
   render(<DialogProvider><SFTPView refID={ref} onNotice={vi.fn()}/></DialogProvider>);
   fireEvent.doubleClick((await screen.findByText("config.yaml")).closest('[role="listitem"]')!);
-  const configDraft = document.querySelector<HTMLTextAreaElement>('[data-editor-path="/root/config.yaml"] [data-testid="sftp-edit-draft"]')!;
+  const configDraft = await waitFor(() => {
+    const element = document.querySelector<HTMLTextAreaElement>('[data-editor-path="/root/config.yaml"] [data-testid="sftp-edit-draft"]');
+    if (!element) throw new Error("config editor draft did not mount");
+    return element;
+  });
   fireEvent.change(configDraft, { target: { value: "config edited" } });
   fireEvent.click(screen.getByRole("button", { name: t("sftp:fileManager") }));
   fireEvent.doubleClick((await screen.findByText("nginx.conf")).closest('[role="listitem"]')!);
-  const nginxDraft = document.querySelector<HTMLTextAreaElement>('[data-editor-path="/root/nginx.conf"] [data-testid="sftp-edit-draft"]')!;
+  const nginxDraft = await waitFor(() => {
+    const element = document.querySelector<HTMLTextAreaElement>('[data-editor-path="/root/nginx.conf"] [data-testid="sftp-edit-draft"]');
+    if (!element) throw new Error("nginx editor draft did not mount");
+    return element;
+  });
   fireEvent.change(nginxDraft, { target: { value: "nginx edited" } });
   fireEvent.click(screen.getByRole("button", { name: /保存全部/ }));
   await waitFor(() => expect(api.SFTPSaveRemoteText).toHaveBeenCalledTimes(2));
