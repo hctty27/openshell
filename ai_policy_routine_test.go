@@ -113,6 +113,7 @@ func TestAIShellRoutineOperationRejectsUnsafeShellForms(t *testing.T) {
 		"cd /srv/app && eslint --fix .",
 		"cd /srv/app && prettier --write .",
 		"cd /srv/app && ruff check --fix .",
+		"cd /srv/app && ruff format .",
 		"go build -o /etc/cron.d/openshell ./...",
 		"go build -o ./bin/openshell ./...",
 		"cargo build --target-dir=/etc",
