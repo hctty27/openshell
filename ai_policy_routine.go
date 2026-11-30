@@ -252,7 +252,7 @@ func aiNodeRoutineArgs(manager string, args []string) bool {
 }
 
 func aiCargoRoutineArgs(args []string) bool {
-	if len(args) == 0 || aiRoutineHasFlag(args, "--config") {
+	if len(args) == 0 || aiRoutineHasFlag(args, "--config", "--manifest-path") {
 		return false
 	}
 	switch args[0] {
@@ -270,6 +270,8 @@ func aiRoutineGoalArgs(args []string, allowed map[string]bool) bool {
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "-") {
 			if arg == "-f" || arg == "--file" || arg == "--makefile" ||
+				arg == "-b" || arg == "--build-file" || strings.HasPrefix(arg, "--build-file=") ||
+				arg == "--directory" || strings.HasPrefix(arg, "--directory=") ||
 				arg == "-p" || arg == "-C" || arg == "--project-dir" ||
 				arg == "-I" || arg == "--init-script" || strings.HasPrefix(arg, "--init-script=") ||
 				arg == "-c" || arg == "--settings-file" || strings.HasPrefix(arg, "--settings-file=") ||
