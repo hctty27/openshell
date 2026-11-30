@@ -202,7 +202,8 @@ func aiShellRoutineStage(words []string) bool {
 	case "prettier":
 		return !aiRoutineHasFlag(args, "--write", "-w") && !aiRoutineHasLongRunningFlag(args)
 	case "ruff":
-		return !aiRoutineHasFlag(args, "--fix") && !aiRoutineHasLongRunningFlag(args)
+		return len(args) > 0 && args[0] == "check" &&
+			!aiRoutineHasFlag(args, "--fix") && !aiRoutineHasLongRunningFlag(args)
 	case "pytest", "vitest", "jest", "playwright", "mypy", "phpunit", "ctest":
 		return len(args) == 0 || !aiRoutineHasLongRunningFlag(args)
 	case "docker", "podman":
