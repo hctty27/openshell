@@ -153,7 +153,8 @@ test("global AI pin survives SFTP and terminal AI panel switching", async () => 
   const pinned = () => !dock.classList.contains("ai-dock--auto");
   expect(pinned()).toBe(true);
   fireEvent.click(screen.getByTitle("打开 SFTP 文件管理"));
-  expect(screen.getByTestId("sftp-panel-stub")).toBeTruthy();
+  const sftpPanel = screen.getByTestId("sftp-panel-stub");
+  const sftpAside = sftpPanel.closest<HTMLElement>(".workspace-file-panel")!;
   expect(pinned()).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "自动隐藏 AI 栏" }));
   expect(pinned()).toBe(false);
@@ -164,14 +165,17 @@ test("global AI pin survives SFTP and terminal AI panel switching", async () => 
   fireEvent.click(screen.getByRole("button", { name: "固定 AI 栏" }));
   expect(pinned()).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "终端 AI" }));
-  expect(screen.queryByTestId("sftp-panel-stub")).toBeNull();
+  expect(screen.getByTestId("sftp-panel-stub")).toBe(sftpPanel);
+  expect(sftpAside.getAttribute("aria-hidden")).toBe("true");
   expect(screen.getByRole("complementary", { name: "终端 AI" })).toBeTruthy();
   expect(pinned()).toBe(true);
   fireEvent.click(screen.getByTitle("打开 SFTP 文件管理"));
-  expect(screen.getByTestId("sftp-panel-stub")).toBeTruthy();
+  expect(screen.getByTestId("sftp-panel-stub")).toBe(sftpPanel);
+  expect(sftpAside.getAttribute("aria-hidden")).toBe("false");
   expect(pinned()).toBe(true);
   fireEvent.click(screen.getByTitle("关闭文件侧栏"));
-  expect(screen.queryByTestId("sftp-panel-stub")).toBeNull();
+  expect(screen.getByTestId("sftp-panel-stub")).toBe(sftpPanel);
+  expect(sftpAside.getAttribute("aria-hidden")).toBe("true");
   expect(pinned()).toBe(true);
 });
 
