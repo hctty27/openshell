@@ -266,7 +266,13 @@ func aiRoutineGoalArgs(args []string, allowed map[string]bool) bool {
 				arg == "-c" || arg == "--settings-file" || strings.HasPrefix(arg, "--settings-file=") ||
 				arg == "--include-build" || strings.HasPrefix(arg, "--include-build=") ||
 				arg == "-s" || arg == "--settings" || arg == "-gs" || arg == "--global-settings" ||
-				arg == "--eval" || strings.HasPrefix(arg, "--eval=") {
+				arg == "--eval" || strings.HasPrefix(arg, "--eval=") ||
+				strings.HasPrefix(arg, "-f=") || strings.HasPrefix(arg, "-p=") ||
+				strings.HasPrefix(arg, "-C=") || strings.HasPrefix(arg, "-I=") ||
+				strings.HasPrefix(arg, "-c=") || strings.HasPrefix(arg, "-s=") ||
+				strings.HasPrefix(arg, "-gs=") || strings.HasPrefix(arg, "--file=") ||
+				strings.HasPrefix(arg, "--makefile=") || strings.HasPrefix(arg, "--project-dir=") ||
+				strings.HasPrefix(arg, "--settings=") || strings.HasPrefix(arg, "--global-settings=") {
 				return false
 			}
 			continue
