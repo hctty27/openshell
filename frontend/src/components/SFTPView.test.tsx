@@ -592,7 +592,7 @@ test("SFTP browser tab keeps editor tabs and CodeMirror drafts mounted", async (
   expect(document.querySelector(".sftp-browser-workspace")?.hasAttribute("hidden")).toBe(false);
   expect(document.querySelector(".sftp-editor-docked")?.hasAttribute("hidden")).toBe(true);
   expect(editorPane.isConnected).toBe(true);
-  fireEvent.click(screen.getByRole("tab", { name: /config\\.yaml/ }));
+  fireEvent.click(screen.getByRole("tab", { name: /config\.yaml/ }));
   expect(draft.value).toBe("config edited");
   expect(document.querySelector(".sftp-browser-workspace")?.hasAttribute("hidden")).toBe(true);
 });
@@ -639,6 +639,28 @@ test("Save All continues after one file fails and leaves only that file dirty", 
   await waitFor(() => expect(api.SFTPSaveRemoteText).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(document.querySelectorAll(".sftp-editor-tab-dirty")).toHaveLength(1));
   expect(document.querySelector('[data-editor-path="/root/config.yaml"] [data-testid="sftp-edit-dirty"]')?.textContent).toBe("dirty");
+});
+
+
+test("hidden SFTP workspace deactivates editors without unmounting their drafts", async () => {
+  const config: SFTPDocument = { path: "/root/config.yaml", content: "config original", revision: "config-r1", size: 14 };
+  vi.mocked(api.SFTPList).mockImplementation(async (_ref, side) => side === "remote" ? [file("config.yaml", config.path)] : []);
+  vi.mocked(api.SFTPReadRemoteTextRequest).mockResolvedValue(config);
+  const view = (workspaceVisible: boolean) => (
+    <DialogProvider><SFTPView refID={ref} onNotice={vi.fn()} workspaceVisible={workspaceVisible}/></DialogProvider>
+  );
+  const { rerender } = render(view(true));
+  fireEvent.doubleClick((await screen.findByText("config.yaml")).closest('[role="listitem"]')!);
+  const draft = await screen.findByTestId("sftp-edit-draft") as HTMLTextAreaElement;
+  fireEvent.change(draft, { target: { value: "config edited" } });
+  const editorPane = document.querySelector('[data-editor-path="/root/config.yaml"]')!;
+  expect(editorPane.hasAttribute("hidden")).toBe(false);
+  rerender(view(false));
+  expect(editorPane.isConnected).toBe(true);
+  expect(editorPane.hasAttribute("hidden")).toBe(true);
+  rerender(view(true));
+  expect(editorPane.hasAttribute("hidden")).toBe(false);
+  expect(draft.value).toBe("config edited");
 });
 
 test("multi-selection submits one atomic SFTP transfer batch", async () => {

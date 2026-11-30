@@ -1631,7 +1631,7 @@ function Workspace({ initialState }: { initialState: AppState }) {
                       terminalDirectory={tab.cwdReported ? tab.cwd : undefined}
                       onRemoteDirectoryChange={directory => {
                         remoteUploadDirs.current[tab.id] = directory;
-                      }} hideTaskQueue />
+                      }} workspaceVisible={visible} hideTaskQueue />
                     </>
                   )}
 

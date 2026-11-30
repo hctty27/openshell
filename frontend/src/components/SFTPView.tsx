@@ -42,7 +42,7 @@ const parent = (side: Side, directory: string) => {
   return index < 0 ? directory : normalized.slice(0, index + 1) || directory;
 };
 const niceSize = formatSize;
-interface Props { refID: Ref; onNotice(error: unknown): void; hideTaskQueue?: boolean; onRemoteDirectoryChange?(directory: string): void; initialRemoteDirectory?: string; cwdReported?: boolean; terminalDirectory?: string; }
+interface Props { refID: Ref; onNotice(error: unknown): void; hideTaskQueue?: boolean; onRemoteDirectoryChange?(directory: string): void; initialRemoteDirectory?: string; cwdReported?: boolean; terminalDirectory?: string; workspaceVisible?: boolean; }
 interface PanelProps {
   side: Side; directory: string; entries: SFTPEntry[]; selected: string[]; loading: boolean; error: unknown; showHidden: boolean;
   onToggleHidden(): void; onChooseDirectory?(): void; onDir(directory: string): void; onReload(): void;
@@ -281,7 +281,7 @@ function FilePanel(p: PanelProps) {
     </section>
   );
 }
-export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteDirectoryChange,initialRemoteDirectory,cwdReported = false,terminalDirectory}:Props) {
+export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteDirectoryChange,initialRemoteDirectory,cwdReported = false,terminalDirectory,workspaceVisible = true}:Props) {
   useTranslation();
   const dialogs = useDialogs();
   const [localDir,setLocalDir] = useState("");
@@ -973,7 +973,7 @@ export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteD
                         initialContent={tab.content}
                         dirty={(editorDrafts[tab.path]??tab.content)!==tab.content}
                         saving={editorSavingAll||(editorSaving&&editorSavingPath===tab.path)}
-                        active={editorVisible&&active}
+                        active={workspaceVisible&&editorVisible&&active}
                         onChange={content=>setEditorDrafts(current=>({...current,[tab.path]:content}))}
                         onSave={content=>void saveEditor(tab.path,content)}
                         onClose={()=>void closeEditorTab(tab.path)}
