@@ -1,6 +1,6 @@
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type MouseEvent, type DragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDownToLine, ArrowUpFromLine, FolderOpen, ChevronUp, ClipboardCopy, File, Folder, FolderPlus, RefreshCw, Info, Eye, EyeOff, FolderSymlink, Pencil, Trash2, Shield, X, CheckCircle2, CircleAlert, LoaderCircle, FileText, RotateCcw, ArrowLeftRight, Save } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, FolderOpen, ChevronUp, ClipboardCopy, File, Folder, FolderPlus, RefreshCw, Info, Eye, EyeOff, FolderSymlink, Pencil, Trash2, Shield, X, CheckCircle2, CircleAlert, LoaderCircle, FileText, RotateCcw, ArrowLeftRight } from "lucide-react";
 import { api, listen, errorText } from "../bridge";
 import type { Ref, SFTPEntry, SFTPTask, SFTPDocument, SFTPTransferRequest } from "../types";
 import { mergeTransferHistory, sameTransferRef } from "../features/transfers/transferHistory";
@@ -318,11 +318,7 @@ export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteD
   const editorLoadInProgress = useRef(false);
   const [editorSaving,setEditorSaving] = useState(false);
   const [editorSavingPath,setEditorSavingPath] = useState<string|null>(null);
-  const [editorSavingAll,setEditorSavingAll] = useState(false);
   const editorSaveInProgress = useRef(false);
-  const editorSaveAllInProgress = useRef(false);
-  const editorDraftsRef = useRef(editorDrafts);
-  editorDraftsRef.current = editorDrafts;
   const [syncBusy,setSyncBusy] = useState(false);
   const [menu,setMenu] = useState<{x:number;y:number;anchor:HTMLElement;items:ContextMenuAction[]}|null>(null);
 
@@ -703,7 +699,7 @@ export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteD
     }
   };
   const openEditor = async (entry:Pick<SFTPEntry,"path">) => {
-    if(editorLoadInProgress.current || editorSaveInProgress.current || editorSaveAllInProgress.current)return;
+    if(editorLoadInProgress.current || editorSaveInProgress.current)return;
     const existing=editorTabs.find(document=>document.path===entry.path);
     if(existing){
       setActiveEditorPath(existing.path);
@@ -750,7 +746,7 @@ export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteD
     setEditorVisible(false);
   };
   const closeEditorTab = async (path:string) => {
-    if(editorSaveInProgress.current || editorSaveAllInProgress.current)return;
+    if(editorSaveInProgress.current)return;
     const document=editorTabs.find(item=>item.path===path);
     if(!document)return;
     const draft=editorDrafts[path]??document.content;
@@ -773,57 +769,30 @@ export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteD
     }
   };
   const closeEditor = async () => {
-    if(editorSaveAllInProgress.current)return;
     if(editorLoadingPath){
       browseFiles();
       return;
     }
     if(activeEditorPath)await closeEditorTab(activeEditorPath);
   };
-  const saveEditor = async (path:string,content:string,reportError=true,fromSaveAll=false):Promise<boolean> => {
+  const saveEditor = async (path:string,content:string):Promise<void> => {
     const document=editorTabs.find(item=>item.path===path);
-    if(!document)return false;
-    if(content===document.content)return true;
-    if(editorSaveInProgress.current || (editorSaveAllInProgress.current && !fromSaveAll))return false;
+    if(!document || content===document.content)return;
+    if(editorSaveInProgress.current)return;
     editorSaveInProgress.current=true;
     setEditorSaving(true);
     setEditorSavingPath(path);
-    let saved=false;
     try {
       const next=await api.SFTPSaveRemoteText(refID,document.path,document.revision,content);
       setEditorTabs(current=>current.map(item=>item.path===path?next:item));
       setEditorDrafts(current=>current[path]===content?{...current,[path]:next.content}:current);
       refresh("remote");
-      saved=true;
-    }catch(error){if(reportError)onNotice(error);}
+    }catch(error){onNotice(error);}
     finally{
       editorSaveInProgress.current=false;
       setEditorSaving(false);
       setEditorSavingPath(null);
     }
-    return saved;
-  };
-  const saveAllEditors = async () => {
-    if(editorSaveAllInProgress.current || editorSaveInProgress.current || editorLoadingPath)return;
-    const pending=editorTabs.filter(item=>(editorDraftsRef.current[item.path]??item.content)!==item.content);
-    if(!pending.length)return;
-    editorSaveAllInProgress.current=true;
-    setEditorSavingAll(true);
-    let saved=0;
-    const failed:string[]=[];
-    try{
-      for(const document of pending){
-        const content=editorDraftsRef.current[document.path]??document.content;
-        const ok=await saveEditor(document.path,content,false,true);
-        if(ok)saved++;
-        else failed.push(basename(document.path));
-      }
-    }finally{
-      editorSaveAllInProgress.current=false;
-      setEditorSavingAll(false);
-    }
-    if(failed.length===0)onNotice(t("sftp:editorSaveAllSuccess",{count:saved}));
-    else onNotice(t("sftp:editorSaveAllPartial",{saved,failed:failed.length,files:failed.join(", ")}));
   };
   const sync = async (direction:"upload"|"download") => {
     if(syncBusy || !localDir || !remoteDir)return;
@@ -859,7 +828,6 @@ export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteD
     try {await api.SFTPTransfer(refID,task.direction,task.source,task.destination,task.overwrite,resume);}
     catch(error){onNotice(error);}
   };
-  const editorDirtyCount=editorTabs.filter(tab=>(editorDrafts[tab.path]??tab.content)!==tab.content).length;
   return (
     <div className="sftp-view">
       <div className="sftp-editor-tabbar">
@@ -871,18 +839,16 @@ export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteD
         <div className="sftp-editor-tablist" role="tablist" aria-label={t("sftp:editText")}>
           {editorTabs.map(tab => {
             const active=tab.path===activeEditorPath;
-            const dirty=(editorDrafts[tab.path]??tab.content)!==tab.content;
             return (
               <div className={`sftp-editor-tab${active&&editorVisible?" active":""}`} key={tab.path}>
                 <button type="button" role="tab" aria-selected={active&&editorVisible} title={tab.path}
-                  disabled={Boolean(editorLoadingPath)||editorSaving||editorSavingAll}
+                  disabled={Boolean(editorLoadingPath)||editorSaving}
                   onClick={()=>{setActiveEditorPath(tab.path);setEditorVisible(true);}}>
                   <FileText size={13}/><span>{basename(tab.path)}</span>
-                  {dirty && <span className="sftp-editor-tab-dirty" title={t("sftp:editorUnsaved")}>●</span>}
                 </button>
                 <button type="button" className="sftp-editor-tab-close"
                   aria-label={`${t("common:close")} ${basename(tab.path)}`} title={t("common:close")}
-                  disabled={Boolean(editorLoadingPath)||editorSaving||editorSavingAll}
+                  disabled={Boolean(editorLoadingPath)||editorSaving}
                   onClick={()=>void closeEditorTab(tab.path)}>
                   <X size={12}/>
                 </button>
@@ -890,12 +856,7 @@ export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteD
             );
           })}
         </div>
-        <button type="button" className="sftp-editor-save-all"
-          disabled={editorDirtyCount===0||editorSaving||editorSavingAll||Boolean(editorLoadingPath)}
-          onClick={()=>void saveAllEditors()}>
-          <Save size={13}/><span>{t("sftp:editorSaveAll")}</span>
-          {editorDirtyCount>0 && <span className="sftp-editor-save-all-count">{editorDirtyCount}</span>}
-        </button>
+
       </div>
       <div className="sftp-browser-workspace" hidden={editorVisible}>
       <div className="sftp-panes">
@@ -972,7 +933,7 @@ export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteD
                         path={tab.path}
                         initialContent={tab.content}
                         dirty={(editorDrafts[tab.path]??tab.content)!==tab.content}
-                        saving={editorSavingAll||(editorSaving&&editorSavingPath===tab.path)}
+                        saving={editorSaving&&editorSavingPath===tab.path}
                         active={workspaceVisible&&editorVisible&&active}
                         onChange={content=>setEditorDrafts(current=>({...current,[tab.path]:content}))}
                         onSave={content=>void saveEditor(tab.path,content)}
