@@ -102,7 +102,7 @@
   "failedWithExitCode": "失败（退出码 {{code}}）",
   "approvalPolicy_write": "该写入涉及系统目录、Shell 启动文件或其他受保护位置，必须确认。普通项目文件修改会单独进行风险判断。",
   "approvalPolicy_python": "这段 Python 代码涉及文件、进程、网络，或使用了 OpenShell 无法证明安全的代码，因此需要确认。",
-  "approvalPolicy_unverified": "OpenShell 无法确认这条命令是只读的。两种模式下都只有简单的只读命令会直接执行。",
+  "approvalPolicy_unverified": "OpenShell 无法验证这条命令或文件访问是否安全。只有已识别的只读操作、常见项目构建/测试流程和 Docker Compose 状态/日志检查会自动执行；普通文件请使用 SFTP 读取或修改。",
   "approvalPolicy_dangerous": "这条命令可能删除数据、停止服务或执行下载的代码，始终需要你确认。",
   "approvalPolicy_sensitive": "这会读取凭据或密钥（例如 SSH 私钥、/etc/shadow、.env），内容会发送给 AI 服务商。",
   "approvalPolicy_opaque": "OpenShell 无法确定这条命令实际运行或读取的内容（用到了 $(...)、变量或 eval），始终需要你确认。",

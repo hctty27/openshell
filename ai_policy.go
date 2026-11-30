@@ -159,10 +159,10 @@ func aiLooksNumeric(s string) bool {
 	return true
 }
 
-// aiShellReadOnlyCommands are the only programs that may run without
-// approval, in both modes (see aiShellReadOnly for the argument checks).
-// Anything outside this list, or using shell features such as redirection,
-// command substitution or chaining, requires approval.
+// aiShellReadOnlyCommands are the programs permitted for verified
+// read-only inspection (see aiShellReadOnly for argument checks). A separate,
+// narrow policy admits recognized project build/test workflows; arbitrary
+// commands and shell syntax remain approval-gated.
 var aiShellReadOnlyCommands = map[string]bool{
 	"ls": true, "pwd": true, "whoami": true, "id": true, "hostname": true, "uname": true,
 	"uptime": true, "date": true, "df": true, "du": true, "free": true, "ps": true,
@@ -195,11 +195,11 @@ func aiToolApproval(mode, tool, program, command, filePath string, modelAsked bo
 			return aiApprovalPolicy{true, "sensitive"}
 		}
 		// System directories and shell startup files are always protected.
-		// Ordinary project/application files are risk-assessed by the model
-		// in review mode instead of prompting for every single write.
 		if aiWriteIsSystem(filePath) {
 			return aiApprovalPolicy{true, "write"}
 		}
+		// In review mode the model may request confirmation for a contextual
+		// risk, but ordinary revision-checked project edits stay uninterrupted.
 		if review && modelAsked {
 			return aiApprovalPolicy{true, "model"}
 		}
@@ -207,24 +207,17 @@ func aiToolApproval(mode, tool, program, command, filePath string, modelAsked bo
 	case "ssh_exec":
 		switch program {
 		case "python":
-			// Pure computation over in-memory values is safe in either mode.
-			// File, process, network, dynamic-code and unknown-module access
-			// cannot be proven harmless and always needs approval.
+			// Pure in-memory calculations are intrinsically low risk. The model
+			// cannot add prompts for these; all other Python remains gated.
 			if !aiPythonSafe(command) {
 				return aiApprovalPolicy{true, "python"}
 			}
-			if review && modelAsked {
-				return aiApprovalPolicy{true, "model"}
-			}
 			return aiApprovalPolicy{}
 		case "mysql", "psql", "redis":
-			// The statement is restricted to validated read-only queries by
-			// the terminal client before it is sent.
+			// The interactive clients validate these calls as read-only before
+			// they reach this policy. Destructive statements remain hard-gated.
 			if aiShellDangerous(command) {
 				return aiApprovalPolicy{true, "dangerous"}
-			}
-			if review && modelAsked {
-				return aiApprovalPolicy{true, "model"}
 			}
 			return aiApprovalPolicy{}
 		}
@@ -235,19 +228,31 @@ func aiToolApproval(mode, tool, program, command, filePath string, modelAsked bo
 			return aiApprovalPolicy{true, "sensitive"}
 		}
 		if aiShellOpaque(command) || strings.ContainsAny(command, "$`") {
-			// The program or a path is computed at run time ($(...), $VAR,
-			// eval), so none of the checks above can be trusted.
+			// The program or a path is computed at run time, so the command
+			// cannot be reliably classified by the static policy.
 			return aiApprovalPolicy{true, "opaque"}
 		}
+		// Verified read-only commands never need an extra model-generated
+		// prompt. File-content reads stay gated because SSH cannot resolve
+		// every path and symlink target atomically; use the SFTP read tool.
+		if aiShellReadOnly(command) {
+			if aiShellFileAccessNeedsApproval(command) {
+				return aiApprovalPolicy{true, "unverified"}
+			}
+			return aiApprovalPolicy{}
+		}
+		// In review mode, the model can request approval for a recognized
+		// routine project workflow when its context makes that necessary.
 		if review && modelAsked {
 			return aiApprovalPolicy{true, "model"}
 		}
-		// Keep shell execution conservative: only commands that parse cleanly
-		// and are known to be read-only run without approval in either mode.
-		if !aiShellReadOnly(command) || aiShellFileAccessNeedsApproval(command) {
-			return aiApprovalPolicy{true, "unverified"}
+		// Only a deliberately small set of project build/test/dependency
+		// commands and their validated cd-prefixed forms run without prompts.
+		// Unknown commands and complex shell syntax remain fail-closed.
+		if aiShellRoutineOperation(command) {
+			return aiApprovalPolicy{}
 		}
-		return aiApprovalPolicy{}
+		return aiApprovalPolicy{true, "unverified"}
 	}
 	return aiApprovalPolicy{}
 }
