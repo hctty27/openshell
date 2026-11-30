@@ -62,33 +62,105 @@
   border-radius: 7px;
   font-size: 12px;
 }
-.app-dialog__actions--choices {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.app-dialog--choice {
+  width: min(460px, calc(100vw - 32px));
 }
-.app-dialog__actions--choices .app-dialog__cancel {
-  grid-column: 1 / -1;
-  justify-self: end;
-  min-width: 124px;
+.app-dialog--choice .app-dialog__header { padding: 22px 24px 0; }
+.app-dialog--choice .app-dialog__body { padding: 0 24px; }
+.app-dialog--choice .app-dialog__icon {
+  color: var(--warning);
+  background: var(--info-soft);
+}
+.app-dialog--choice .app-dialog__description { margin-top: 14px; }
+.app-dialog__choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 18px 0 2px;
 }
 .app-dialog__choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  padding: 11px 13px;
   border: 1px solid var(--border);
-  color: var(--text-secondary);
+  border-radius: 10px;
+  color: var(--text-primary);
   background: var(--panel);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
 }
 .app-dialog__choice:hover {
-  color: var(--text-primary);
+  border-color: var(--focus-border);
   background: var(--hover);
+  transform: translateY(-1px);
 }
-.app-dialog__choice--primary {
-  color: var(--on-accent);
-  background: var(--accent-fill);
-  border-color: transparent;
+.app-dialog__choice:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
-.app-dialog__choice--primary:hover {
-  color: var(--on-accent);
-  background: var(--accent-fill);
-  filter: brightness(1.07);
+.app-dialog__choice-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border-radius: 9px;
+  color: var(--text-secondary);
+  background: var(--field-bg);
+}
+.app-dialog__choice-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 3px;
+}
+.app-dialog__choice-copy strong {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.app-dialog__choice-copy small {
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.app-dialog__choice-arrow {
+  flex: none;
+  color: var(--text-muted);
+  transition: transform 120ms ease;
+}
+.app-dialog__choice:hover .app-dialog__choice-arrow { transform: translateX(2px); }
+.app-dialog__choice--warning {
+  border-color: color-mix(in srgb, var(--warning) 32%, var(--border));
+}
+.app-dialog__choice--warning .app-dialog__choice-icon {
+  color: var(--warning);
+  background: var(--info-soft);
+}
+.app-dialog__actions--choice-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 14px 24px 20px;
+  margin: 14px 0 0;
+  border-top: 1px solid var(--border);
+}
+.app-dialog__actions--choice-footer .app-dialog__cancel {
+  min-width: 144px;
+  min-height: 36px;
+  border-radius: 8px;
+}
+@media (max-width: 480px) {
+  .app-dialog--choice .app-dialog__header { padding: 18px 18px 0; }
+  .app-dialog--choice .app-dialog__body { padding: 0 18px; }
+  .app-dialog__choice { min-height: 58px; padding: 10px; gap: 10px; }
+  .app-dialog__choice-icon { width: 32px; height: 32px; flex-basis: 32px; }
+  .app-dialog__actions--choice-footer { padding: 12px 18px 18px; }
 }
 .app-dialog__primary--danger:focus-visible { outline-color: var(--danger); }
 /* Keep long editor and picker content scrollable under fixed chrome. */

@@ -666,7 +666,7 @@ test("SFTP batch transfer supports overwriting all existing destination files", 
   fireEvent.click(row("local", "two.txt"), { ctrlKey: true });
   fireEvent.click(within(pane("local")).getByRole("button", { name: "上传" }));
   const dialog = await screen.findByRole("dialog", { name: t("sftp:overwriteTitle") });
-  fireEvent.click(within(dialog).getByRole("button", { name: "全部覆盖" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: /全部覆盖/ }));
 
   await waitFor(() => expect(api.SFTPStartBatch).toHaveBeenCalledWith(ref, [
     { direction: "upload", source: "C:/temp/one.txt", destination: "/root/one.txt", overwrite: true, resume: true },
@@ -692,7 +692,7 @@ test("SFTP batch transfer can skip all conflicts and still transfer new files", 
   fireEvent.keyDown(within(pane("local")).getByRole("list"), { key: "a", ctrlKey: true });
   fireEvent.click(within(pane("local")).getByRole("button", { name: "上传" }));
   const dialog = await screen.findByRole("dialog", { name: t("sftp:overwriteTitle") });
-  fireEvent.click(within(dialog).getByRole("button", { name: "全部跳过" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: /全部跳过/ }));
 
   await waitFor(() => expect(api.SFTPStartBatch).toHaveBeenCalledWith(ref, [
     { direction: "upload", source: "C:/temp/new.txt", destination: "/root/new.txt", overwrite: false, resume: true },
@@ -718,11 +718,11 @@ test("SFTP batch transfer can decide each overwrite conflict independently", asy
   fireEvent.click(within(pane("local")).getByRole("button", { name: "上传" }));
 
   let dialog = await screen.findByRole("dialog", { name: t("sftp:overwriteTitle") });
-  fireEvent.click(within(dialog).getByRole("button", { name: "跳过当前" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: /跳过当前/ }));
   await waitFor(() => expect(screen.getByText(/2\/2/)).toBeTruthy());
 
   dialog = screen.getByRole("dialog", { name: t("sftp:overwriteTitle") });
-  fireEvent.click(within(dialog).getByRole("button", { name: "覆盖当前" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: /覆盖当前/ }));
   await waitFor(() => expect(api.SFTPStartBatch).toHaveBeenCalledWith(ref, [
     { direction: "upload", source: "C:/temp/two.txt", destination: "/root/two.txt", overwrite: true, resume: true },
   ]));

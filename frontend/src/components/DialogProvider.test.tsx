@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
   cleanup,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { DialogProvider, useDialogs } from "./DialogProvider";
@@ -14,9 +15,11 @@ import { DialogProvider, useDialogs } from "./DialogProvider";
 function TestButtons({
   onConfirm,
   onInput,
+  onChoice = () => {},
 }: {
   onConfirm: (accepted: boolean) => void;
   onInput: (value: string | null) => void;
+  onChoice?: (value: string | null) => void;
 }) {
   const dialogs = useDialogs();
   return (
@@ -48,6 +51,26 @@ function TestButtons({
         }
       >
         打开输入
+      </button>
+      <button
+        onClick={async () =>
+          onChoice(
+            await dialogs.choose({
+              title: "发现文件冲突",
+              description: "目标位置已存在「server_naming.js」（1/1）。",
+              tone: "warning",
+              cancelLabel: "取消本次传输",
+              choices: [
+                { value: "overwrite", label: "覆盖当前", description: "只替换当前文件。", icon: "file-check" },
+                { value: "overwrite-all", label: "全部覆盖", description: "后续同名文件全部覆盖。", icon: "files", tone: "warning" },
+                { value: "skip", label: "跳过当前", description: "保留当前目标文件。", icon: "file-minus" },
+                { value: "skip-all", label: "全部跳过", description: "后续同名文件全部跳过。", icon: "list-x" },
+              ],
+            }),
+          )
+        }
+      >
+        打开选择
       </button>
     </>
   );
@@ -88,4 +111,27 @@ test("danger confirmation does not execute on cancel and resolves on accept", as
   fireEvent.click(screen.getByRole("button", { name: "打开确认" }));
   fireEvent.click(screen.getByRole("button", { name: "删除" }));
   await waitFor(() => expect(onConfirm).toHaveBeenCalledWith(true));
+});
+
+
+test("choice dialog uses descriptive vertical actions and keeps cancel separate", async () => {
+  const onChoice = vi.fn();
+  render(
+    <DialogProvider>
+      <TestButtons onConfirm={vi.fn()} onInput={vi.fn()} onChoice={onChoice} />
+    </DialogProvider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "打开选择" }));
+  const dialog = await screen.findByRole("dialog", { name: "发现文件冲突" });
+  const choices = within(dialog).getByRole("group", { name: "发现文件冲突" });
+  expect(choices.querySelectorAll("button")).toHaveLength(4);
+  expect(within(choices).getByRole("button", { name: /覆盖当前.*只替换当前文件/ })).toBeTruthy();
+  const overwriteAll = within(choices).getByRole("button", { name: /全部覆盖/ });
+  expect(overwriteAll.classList.contains("app-dialog__choice--warning")).toBe(true);
+  expect(overwriteAll.classList.contains("app-dialog__choice--primary")).toBe(false);
+  expect(within(dialog).getByRole("button", { name: "取消本次传输" }).closest(".app-dialog__actions--choice-footer")).toBeTruthy();
+
+  fireEvent.click(within(choices).getByRole("button", { name: /全部跳过/ }));
+  await waitFor(() => expect(onChoice).toHaveBeenCalledWith("skip-all"));
 });
