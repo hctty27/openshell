@@ -2,6 +2,10 @@
 
 ## 未发布
 
+## 1.0.44 — 2026-12-01
+
+- fix(sftp): hide horizontal scrollbar in editor tab strip
+
 ## 1.0.43 — 2026-11-30
 
 - fix(sftp): match session scrollbar and remove save-all UI
