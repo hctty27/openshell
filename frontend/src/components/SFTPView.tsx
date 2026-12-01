@@ -108,13 +108,24 @@ function FilePanel(p: PanelProps) {
   callbacks.current = p;
   const selectedPaths = useMemo(() => new Set(p.selected), [p.selected]);
   const locale = i18n.language === "zh-CN" ? "zh-CN" : "en-US";
-  const displayEntries = useMemo(() => visible.map(entry => ({
-    entry,
-    size: entry.isDir ? "—" : niceSize(entry.size),
-    modified: new Date(entry.modified).toLocaleDateString(locale),
-    // The narrow column shows the date; hover reveals the exact time.
-    modifiedFull: new Date(entry.modified).toLocaleString(locale),
-  })), [visible, locale]);
+  const dateFormats = useMemo(() => ({
+    date: new Intl.DateTimeFormat(locale),
+    timestamp: new Intl.DateTimeFormat(locale, {
+      year: "numeric", month: "numeric", day: "numeric",
+      hour: "numeric", minute: "numeric", second: "numeric",
+    }),
+  }), [locale]);
+  const displayEntries = useMemo(() => visible.map(entry => {
+    const modified = new Date(entry.modified);
+    const valid = !Number.isNaN(modified.getTime());
+    return {
+      entry,
+      size: entry.isDir ? "—" : niceSize(entry.size),
+      modified: valid ? dateFormats.date.format(modified) : "Invalid Date",
+      // The narrow column shows the date; hover reveals the exact time.
+      modifiedFull: valid ? dateFormats.timestamp.format(modified) : "Invalid Date",
+    };
+  }), [visible, dateFormats]);
   const deleting = Boolean(p.deleting?.running);
   // Build only lightweight row elements when selection changes. Memoized
   // rows skip their render work unless their own selection or metadata changes.
@@ -304,7 +315,10 @@ export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteD
   const [versions,setVersions] = useState<Record<Side, number>>({local:0,remote:0});
   const [localListedKey,setLocalListedKey] = useState("");
   const [remoteListedKey,setRemoteListedKey] = useState("");
-  const refresh = (side:Side) => setVersions(current => ({...current,[side]:current[side]+1}));
+  const refresh = (side:Side) => {
+    if (side === "remote") validatedRemoteListing.current = null;
+    setVersions(current => ({...current,[side]:current[side]+1}));
+  };
   const [tasks,setTasks] = useState<SFTPTask[]>([]);
   const [queueOpen,setQueueOpen] = useState(true);
   const [editorTabs,setEditorTabs] = useState<SFTPDocument[]>([]);
@@ -334,7 +348,6 @@ export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteD
     setActiveEditorPath(null);
     setEditorDrafts({});
     setEditorVisible(false);
-    setTasks([]);
     navigatedLocalDir.current = "";
     api.SFTPHome(refID).then(async paths => {
       if (!alive) return;
@@ -347,15 +360,16 @@ export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteD
       // Confirm cwd exists before opening; a deleted/inaccessible directory
       // must fall back to the SFTP home instead of trapping the file browser.
       try {
-        await api.SFTPList(refID, "remote", preferred);
-        if (alive) setRemoteDir(preferred);
+        const entries = await api.SFTPList(refID, "remote", preferred);
+        if (!alive) return;
+        if (preferred !== remoteDir) {
+          validatedRemoteListing.current = { key: directoryCacheKey(refID, preferred), entries: entries ?? [] };
+        }
+        setRemoteDir(preferred);
       } catch {
         if (alive) setRemoteDir(paths.remote);
       }
     }).catch(error => { if(alive) onNotice(error); });
-    api.SFTPTransfers(refID).then(list=>{
-      if(alive)setTasks(current => mergeTransferHistory(list??[],current.filter(task => sameTransferRef(task.ref, refID))));
-    }).catch(()=>{});
     return ()=>{
       alive=false;
       remoteNavigationSerial.current++;
@@ -383,7 +397,7 @@ export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteD
   },[refID.tabId,refID.sessionId,refID.generation,localDir,versions.local]);
   useEffect(()=>{
     if(!remoteDir)return;
-    // The jump already fetched this directory to validate it: reuse the result.
+    // Opening or jumping to the terminal directory already fetched its listing.
     const cached = validatedRemoteListing.current;
     validatedRemoteListing.current = null;
     if (cached?.key === directoryCacheKey(refID, remoteDir)) {
@@ -399,17 +413,28 @@ export default function SFTPView({refID,onNotice,hideTaskQueue = false,onRemoteD
       .finally(()=>{if(alive)setRemoteBusy(false);});
     return ()=>{alive=false;};
   },[refID.tabId,refID.sessionId,refID.generation,remoteDir,versions.remote]);
-  useEffect(()=>{
-    const updates = new CoalescedTaskUpdates<SFTPTask>(batch =>
+  useEffect(() => {
+    let alive = true;
+    const updates = hideTaskQueue ? null : new CoalescedTaskUpdates<SFTPTask>(batch =>
       setTasks(old => mergeTransferHistory(old, batch)));
     const off=listen("sftp:transfer",(task:SFTPTask)=>{
       if(!sameTransferRef(task?.ref, refID))return;
       // Running progress is visual-only; queue and terminal states remain immediate.
-      updates.enqueue(task, task.status !== "running");
+      updates?.enqueue(task, task.status !== "running");
       if(task.status==="completed")refresh(task.direction==="upload"?"remote":"local");
     });
-    return ()=>{off();updates.dispose();};
-  },[refID.tabId,refID.sessionId,refID.generation]);
+    setTasks(current => current.length ? [] : current);
+    if (updates) {
+      api.SFTPTransfers(refID).then(list => {
+        if (alive) setTasks(current => mergeTransferHistory(list ?? [], current.filter(task => sameTransferRef(task.ref, refID))));
+      }).catch(() => {});
+    }
+    return () => {
+      alive = false;
+      off();
+      updates?.dispose();
+    };
+  }, [refID.tabId, refID.sessionId, refID.generation, hideTaskQueue]);
 
   const transfer = async (side:Side, paths:string[], dstDir:string) => {
     if (!dstDir || paths.length === 0) return;

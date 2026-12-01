@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Profiler } from "react";
 import SFTPView from "./SFTPView";
 import { DialogProvider } from "./DialogProvider";
 import { initializeI18n, t } from "../i18n";
@@ -192,6 +193,24 @@ test("manual SFTP navigation wins over an in-flight terminal directory jump", as
   expect(remotePathInput().value).toBe("/manual");
 });
 
+test("opening SFTP in the terminal directory uses the validated listing once", async () => {
+  const preferred = "/opt/project";
+  const initial = file("initial.txt", `${preferred}/initial.txt`);
+  const refreshed = file("refreshed.txt", `${preferred}/refreshed.txt`);
+  const list = vi.mocked(api.SFTPList).mockImplementation(async (_ref, side, directory) =>
+    side === "remote" && directory === preferred ? [initial] : []);
+  render(<DialogProvider><SFTPView refID={ref} onNotice={vi.fn()}
+    initialRemoteDirectory={preferred}/></DialogProvider>);
+
+  await within(pane("remote")).findByText(initial.name);
+  expect(list.mock.calls.filter(([, side]) => side === "remote")).toEqual([[ref, "remote", preferred]]);
+
+  list.mockResolvedValueOnce([refreshed]);
+  fireEvent.click(within(pane("remote")).getByTitle(/刷新/));
+  await within(pane("remote")).findByText(refreshed.name);
+  expect(list.mock.calls.filter(([, side]) => side === "remote")).toHaveLength(2);
+});
+
 test.each([
   ["local", "C:/temp"],
   ["remote", "/root"],
@@ -229,9 +248,14 @@ test.each([
   ["upload", "remote", "/root"],
   ["download", "local", "C:/temp"],
 ] as const)("completed %s refreshes only its %s destination", async (direction, side, directory) => {
-  render(<DialogProvider><SFTPView refID={ref} onNotice={vi.fn()}/></DialogProvider>);
+  const onRender = vi.fn();
+  render(<DialogProvider><Profiler id="sftp" onRender={onRender}>
+    <SFTPView refID={ref} onNotice={vi.fn()} hideTaskQueue/>
+  </Profiler></DialogProvider>);
   await waitFor(() => expect(api.SFTPList).toHaveBeenCalledTimes(2));
+  expect(api.SFTPTransfers).not.toHaveBeenCalled();
   vi.mocked(api.SFTPList).mockClear();
+  onRender.mockClear();
 
   const task: SFTPTask = {
     id: "transfer-1", ref, direction, source: "/tmp/example.txt",
@@ -240,9 +264,14 @@ test.each([
     overwrite: false, resume: false, error: "", created: 1,
   };
   act(() => {
+    for (const callback of transferEvents.callbacks) callback({ ...task, status: "queued", bytes: 0 });
+  });
+  expect(onRender).not.toHaveBeenCalled();
+  expect(api.SFTPList).not.toHaveBeenCalled();
+
+  act(() => {
     for (const callback of transferEvents.callbacks) callback(task);
   });
-
   await waitFor(() => expect(api.SFTPList).toHaveBeenCalledTimes(1));
   expect(api.SFTPList).toHaveBeenCalledWith(ref, side, directory);
 });
@@ -299,11 +328,17 @@ test("large directory metadata is cached across transfers and selection changes"
     file(`log-${index}.txt`, `/root/log-${index}.txt`));
   vi.mocked(api.SFTPList).mockImplementation(async (_ref, side) =>
     side === "remote" ? entries : []);
-  const format = vi.spyOn(Date.prototype, "toLocaleDateString");
+  const formatterPrototype: { format: unknown } = Intl.DateTimeFormat.prototype;
+  const format = vi.spyOn(formatterPrototype, "format", "get");
   try {
     render(<DialogProvider><SFTPView refID={ref} onNotice={vi.fn()} /></DialogProvider>);
     await screen.findByText("log-179.txt");
     expect(pane("remote").querySelectorAll(".sftp-file-row")).toHaveLength(180);
+    expect(format).toHaveBeenCalled();
+    const modified = row("remote", "log-179.txt").children[2];
+    const timestamp = new Date(entries[179].modified);
+    expect(modified.textContent).toBe(timestamp.toLocaleDateString("zh-CN"));
+    expect(modified.getAttribute("title")).toBe(timestamp.toLocaleString("zh-CN"));
     format.mockClear();
 
     fireEvent.click(row("remote", "log-0.txt"));
