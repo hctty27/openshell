@@ -47,9 +47,7 @@ func (r *terminalShellReadiness) observe(p []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	combined := make([]byte, 0, len(r.tail)+len(p))
-	combined = append(combined, r.tail...)
-	combined = append(combined, p...)
+	combined := string(r.tail) + string(p)
 
 	// Integration events may span SSH data chunks. Process only complete
 	// escapes, keeping just enough lookbehind to recognize split sequences.
@@ -61,35 +59,37 @@ func (r *terminalShellReadiness) observe(p []byte) {
 	if r.program == "" || r.program == "shell" {
 		r.observeREPLLaunchEcho(combined, previousBytes)
 	}
-	for _, match := range shellBoundaryPattern.FindAllSubmatchIndex(combined, -1) {
-		// Avoid replaying a marker fully contained in the lookbehind.
-		if match[1] <= previousBytes { continue }
-		r.integration = true
-		switch combined[match[2]] {
-		case 'B':
-			r.prompt = true
-			r.manualInput = false
-		case 'A', 'C', 'D':
-			r.prompt = false
+	if strings.Contains(combined, "\x1b]") {
+		for _, match := range shellBoundaryPattern.FindAllStringSubmatchIndex(combined, -1) {
+			// Avoid replaying a marker fully contained in the lookbehind.
+			if match[1] <= previousBytes { continue }
+			r.integration = true
+			switch combined[match[2]] {
+			case 'B':
+				r.prompt = true
+				r.manualInput = false
+			case 'A', 'C', 'D':
+				r.prompt = false
+			}
 		}
 	}
-	for _, match := range alternateBufferPattern.FindAllSubmatchIndex(combined, -1) {
-		if match[1] <= previousBytes { continue }
-		r.alternate = combined[match[2]] == 'h'
-		if r.alternate { r.prompt = false }
+	if strings.Contains(combined, "\x1b[?") {
+		for _, match := range alternateBufferPattern.FindAllStringSubmatchIndex(combined, -1) {
+			if match[1] <= previousBytes { continue }
+			r.alternate = combined[match[2]] == 'h'
+			if r.alternate { r.prompt = false }
+		}
 	}
 
 	// For plain shells without integration, infer readiness only from a
 	// recognizable full prompt at the end of the current output.
-	if strings.Contains(strings.ToLower(string(combined)), "jumpserver") { r.jumpServer = true }
+	if !r.jumpServer && strings.Contains(strings.ToLower(combined), "jumpserver") { r.jumpServer = true }
 	for _, banner := range []string{"Welcome to the MySQL monitor", "Welcome to the MariaDB monitor"} {
-		if index := strings.LastIndex(string(combined), banner); index >= 0 && index+len(banner) > previousBytes {
+		if index := strings.LastIndex(combined, banner); index >= 0 && index+len(banner) > previousBytes {
 			r.mysqlObserved = true
 		}
 	}
-	stripped := terminalOSCPattern.ReplaceAll(combined, nil)
-	stripped = terminalCSIPattern.ReplaceAll(stripped, nil)
-	visible := strings.TrimRight(string(stripped), "\x00")
+	visible := strings.TrimRight(stripTerminalControls(combined), "\x00")
 	if index := strings.LastIndexAny(visible, "\r\n"); index >= 0 {
 		visible = visible[index+1:]
 	}
@@ -152,20 +152,29 @@ func (r *terminalShellReadiness) observe(p []byte) {
 	r.tail = append(r.tail[:0], combined...)
 }
 
+func stripTerminalControls(text string) string {
+	if strings.Contains(text, "\x1b]") {
+		text = terminalOSCPattern.ReplaceAllString(text, "")
+	}
+	if strings.Contains(text, "\x1b[") {
+		text = terminalCSIPattern.ReplaceAllString(text, "")
+	}
+	return text
+}
+
 // REPL identification is tied to a locally observed program launch. Redis and
 // Python prompts alone must never grant AI access to arbitrary terminal output.
 // Detect the prompt + command line echoed by the remote Shell. A CLI prompt
 // alone is not sufficient evidence that the foreground application is Redis.
 // A completed line must include newly received PTY bytes so a stale launch
 // from the lookbehind cannot be replayed after a program exits.
-func (r *terminalShellReadiness) observeREPLLaunchEcho(combined []byte, previousBytes int) {
+func (r *terminalShellReadiness) observeREPLLaunchEcho(combined string, previousBytes int) {
 	start := 0
-	for i, b := range combined {
+	for i := range len(combined) {
+		b := combined[i]
 		if b != '\r' && b != '\n' { continue }
 		if i + 1 > previousBytes {
-			line := string(combined[start:i])
-			line = terminalOSCPattern.ReplaceAllString(line, "")
-			line = terminalCSIPattern.ReplaceAllString(line, "")
+			line := stripTerminalControls(combined[start:i])
 			if launched := replLaunchFromShellEcho(line); launched != "" {
 				r.startedProgram = launched
 			}
@@ -175,6 +184,8 @@ func (r *terminalShellReadiness) observeREPLLaunchEcho(combined []byte, previous
 }
 
 func replLaunchFromShellEcho(line string) string {
+	// Every supported Shell prompt contains a user@host prefix.
+	if strings.IndexByte(line, '@') < 0 { return "" }
 	line = strings.TrimSpace(line)
 	for i := 0; i < len(line); i++ {
 		if line[i] != '#' && line[i] != '$' && line[i] != '%' { continue }
