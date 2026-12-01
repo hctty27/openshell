@@ -108,24 +108,13 @@ function FilePanel(p: PanelProps) {
   callbacks.current = p;
   const selectedPaths = useMemo(() => new Set(p.selected), [p.selected]);
   const locale = i18n.language === "zh-CN" ? "zh-CN" : "en-US";
-  const dateFormats = useMemo(() => ({
-    date: new Intl.DateTimeFormat(locale),
-    timestamp: new Intl.DateTimeFormat(locale, {
-      year: "numeric", month: "numeric", day: "numeric",
-      hour: "numeric", minute: "numeric", second: "numeric",
-    }),
-  }), [locale]);
-  const displayEntries = useMemo(() => visible.map(entry => {
-    const modified = new Date(entry.modified);
-    const valid = !Number.isNaN(modified.getTime());
-    return {
-      entry,
-      size: entry.isDir ? "—" : niceSize(entry.size),
-      modified: valid ? dateFormats.date.format(modified) : "Invalid Date",
-      // The narrow column shows the date; hover reveals the exact time.
-      modifiedFull: valid ? dateFormats.timestamp.format(modified) : "Invalid Date",
-    };
-  }), [visible, dateFormats]);
+  const displayEntries = useMemo(() => visible.map(entry => ({
+    entry,
+    size: entry.isDir ? "—" : niceSize(entry.size),
+    modified: new Date(entry.modified).toLocaleDateString(locale),
+    // The narrow column shows the date; hover reveals the exact time.
+    modifiedFull: new Date(entry.modified).toLocaleString(locale),
+  })), [visible, locale]);
   const deleting = Boolean(p.deleting?.running);
   // Build only lightweight row elements when selection changes. Memoized
   // rows skip their render work unless their own selection or metadata changes.
