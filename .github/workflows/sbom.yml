@@ -64,8 +64,48 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/sbom
-          go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOFLAGS=-tags=production \
+
+          # Retry only transient network failures. Module checksum verification stays enabled.
+          retry_transient() {
+            local attempt=1
+            local max_attempts=3
+            local delay_seconds=5
+            local output_file
+            local status
+
+            while (( attempt <= max_attempts )); do
+              output_file="$(mktemp)"
+              if "$@" >"${output_file}" 2>&1; then
+                cat "${output_file}"
+                rm -f "${output_file}"
+                return 0
+              else
+                status=$?
+              fi
+
+              cat "${output_file}"
+              if ! grep -Eiq \
+                'stream error|INTERNAL_ERROR|unexpected EOF|connection reset|connection refused|TLS handshake timeout|i/o timeout|context deadline exceeded|temporary failure in name resolution|no such host|proxyconnect tcp|HTTP (429|5[0-9][0-9])|server misbehaving' \
+                "${output_file}"; then
+                rm -f "${output_file}"
+                return "${status}"
+              fi
+
+              rm -f "${output_file}"
+              if (( attempt == max_attempts )); then
+                echo "::error::Transient Go module network error persisted after ${max_attempts} attempts."
+                return "${status}"
+              fi
+
+              echo "::warning::Transient Go module network error; retrying in ${delay_seconds}s (attempt ${attempt}/${max_attempts})."
+              sleep "${delay_seconds}"
+              delay_seconds=$((delay_seconds * 2))
+              attempt=$((attempt + 1))
+            done
+          }
+
+          retry_transient go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0
+          retry_transient env GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOFLAGS=-tags=production \
             "$(go env GOPATH)/bin/cyclonedx-gomod" app -json -licenses \
             -output build/sbom/go-windows-amd64.cdx.json .
       - name: Generate frontend dependency CycloneDX SBOMs
