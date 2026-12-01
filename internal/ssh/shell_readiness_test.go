@@ -64,6 +64,21 @@ func TestShellReadinessRejectsAmbiguousOutputAndAlternateBuffer(t *testing.T) {
 	if err := state.checkReady(); err != nil { t.Fatal(err) }
 }
 
+func TestShellReadinessRecognizesSplitColoredPromptAndLaunchEcho(t *testing.T) {
+	var state terminalShellReadiness
+	state.observe([]byte("\x1b[32mroot@hk:~# \x1b["))
+	state.observe([]byte("0m"))
+	if _, ready := state.nativeZmodemInputState(); !ready {
+		t.Fatal("split color sequence obscured the shell prompt")
+	}
+
+	state.observe([]byte("\r\n\x1b[32mroot@hk:~# \x1b[0mredis-"))
+	state.observe([]byte("cli\r\n\x1b[36mredis> \x1b[0m"))
+	if !state.programReady("redis") {
+		t.Fatal("split launch echo or colored Redis prompt was missed")
+	}
+}
+
 type aiReadyFilter struct{}
 
 func (aiReadyFilter) Close() {}
@@ -129,4 +144,27 @@ func TestShellReadinessNativeZmodemPromptState(t *testing.T) {
 	state.observe([]byte("\x1b[?1049h"))
 	candidate, ready = state.nativeZmodemInputState()
 	if candidate || ready { t.Fatalf("alternate buffer candidate=%v ready=%v", candidate, ready) }
+}
+
+func BenchmarkShellReadinessObserve(b *testing.B) {
+	const line = "2026-12-01T15:00:00Z INFO database request completed"
+	for _, sample := range []struct {
+		name   string
+		output string
+	}{
+		{"plainLog", strings.Repeat(line+"\r\n", 600)},
+		{"coloredLog", strings.Repeat("\x1b[32m"+line+"\x1b[0m\r\n", 500)},
+		{"prompt", "\r\nroot@hk:~# "},
+	} {
+		b.Run(sample.name, func(b *testing.B) {
+			var state terminalShellReadiness
+			output := []byte(sample.output)
+			state.observe(output)
+			b.SetBytes(int64(len(output)))
+			b.ReportAllocs()
+			for b.Loop() {
+				state.observe(output)
+			}
+		})
+	}
 }
