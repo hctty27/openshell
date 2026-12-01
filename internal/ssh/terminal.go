@@ -16,6 +16,7 @@ type History struct {
 	mu    sync.Mutex
 	b     []byte
 	limit int
+	start int // Index of the oldest byte after the buffer fills.
 }
 
 func NewHistory(limit int) *History { return &History{limit: limit} }
@@ -23,20 +24,49 @@ func (h *History) Write(p []byte) (int, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	n := len(p)
-	h.b = append(h.b, p...)
-	if len(h.b) > h.limit {
-		h.b = append([]byte(nil), h.b[len(h.b)-h.limit:]...)
+	if n == 0 || h.limit <= 0 {
+		return n, nil
+	}
+	if n >= h.limit {
+		h.b = h.b[:0]
+		h.start = 0
+		p = p[n-h.limit:]
+	}
+	// Grow on demand so quiet sessions only reserve the space they use.
+	if added := min(len(p), h.limit-len(h.b)); added > 0 {
+		required := len(h.b) + added
+		if required > cap(h.b) {
+			capacity := min(h.limit, max(required, 2*cap(h.b)))
+			buffer := make([]byte, len(h.b), capacity)
+			copy(buffer, h.b)
+			h.b = buffer
+		}
+		h.b = append(h.b, p[:added]...)
+		p = p[added:]
+	}
+	if len(p) > 0 {
+		written := copy(h.b[h.start:], p)
+		copy(h.b, p[written:])
+		h.start = (h.start + len(p)) % h.limit
 	}
 	return n, nil
 }
-func (h *History) Text(lines, bytes int) string {
+
+func (h *History) snapshot() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	b := h.b
-	for len(b) > 0 && !utf8.RuneStart(b[0]) {
-		b = b[1:]
+	if h.start == 0 {
+		return string(h.b)
 	}
-	text := strings.ToValidUTF8(string(b), "�")
+	return string(h.b[h.start:]) + string(h.b[:h.start])
+}
+
+func (h *History) Text(lines, bytes int) string {
+	text := h.snapshot()
+	for len(text) > 0 && !utf8.RuneStart(text[0]) {
+		text = text[1:]
+	}
+	text = strings.ToValidUTF8(text, "�")
 	parts := strings.Split(text, "\n")
 	if len(parts) > lines {
 		text = strings.Join(parts[len(parts)-lines:], "\n")
