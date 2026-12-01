@@ -50,7 +50,7 @@
 .sftp-editor-back:hover {background:var(--hover);color:var(--text-primary)}
 .sftp-editor-back.active {background:var(--surface);color:var(--text-primary);border-color:var(--accent)}
 .sftp-editor-back:disabled {opacity:.45;cursor:default}
-.sftp-editor-tablist {display:flex;align-items:stretch;gap:3px;flex:1;min-width:0;height:100%;overflow-x:auto;overflow-y:hidden};scrollbar-width:none}
+.sftp-editor-tablist {display:flex;align-items:stretch;gap:3px;flex:1;min-width:0;height:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 .sftp-editor-tablist::-webkit-scrollbar {display:none}
 .sftp-editor-tab {display:flex;align-items:center;gap:2px;flex:0 0 auto;max-width:220px;min-width:80px;border-bottom:2px solid transparent;color:var(--text-secondary)}
 .sftp-editor-tab.active {border-bottom-color:var(--accent-fill);background:var(--surface);color:var(--text-primary)}
