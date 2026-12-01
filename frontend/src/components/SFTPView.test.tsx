@@ -663,40 +663,41 @@ test("multi-selection submits one atomic SFTP transfer batch", async () => {
   ]));
 });
 
-test("SFTP supports mouse marquee selection from the empty area of a file list", async () => {
-  setupBatchFiles();
+test("SFTP marquee follows the scrolled visible row order without querying every row", async () => {
+  const { local, remote } = setupBatchFiles();
+  vi.mocked(api.SFTPList).mockImplementation(async (_ref, side) => side === "local" ? local : [
+    remote[0], file(".hidden.txt", "/root/.hidden.txt"), ...remote.slice(1),
+  ]);
   render(<DialogProvider><SFTPView refID={ref} onNotice={vi.fn()} /></DialogProvider>);
   await screen.findByText("three.txt");
 
   const table = within(pane("remote")).getByRole("list") as HTMLDivElement;
-  const rows = Array.from(pane("remote").querySelectorAll<HTMLButtonElement>(".sftp-file-row"));
+  table.scrollTop = 58;
   const bounds = {
     x: 0, y: 0, left: 0, top: 0, right: 400, bottom: 300,
     width: 400, height: 300, toJSON: () => ({}),
   } as DOMRect;
   const first = {
-    x: 0, y: 25, left: 0, top: 25, right: 400, bottom: 54,
-    width: 400, height: 29, toJSON: () => ({}),
-  } as DOMRect;
-  const last = {
-    x: 0, y: 83, left: 0, top: 83, right: 400, bottom: 112,
+    x: 0, y: -33, left: 0, top: -33, right: 400, bottom: -4,
     width: 400, height: 29, toJSON: () => ({}),
   } as DOMRect;
   vi.spyOn(table, "getBoundingClientRect").mockReturnValue(bounds);
-  vi.spyOn(rows[0], "getBoundingClientRect").mockReturnValue(first);
-  vi.spyOn(rows[rows.length - 1], "getBoundingClientRect").mockReturnValue(last);
+  vi.spyOn(row("remote", "one.txt"), "getBoundingClientRect").mockReturnValue(first);
+  const queryAll = vi.spyOn(table, "querySelectorAll");
 
   fireEvent.pointerDown(table, {
     pointerId: 1, pointerType: "mouse", button: 0, clientX: 5, clientY: 10,
   });
   fireEvent.pointerMove(table, {
-    pointerId: 1, pointerType: "mouse", button: 0, clientX: 250, clientY: 90,
+    pointerId: 1, pointerType: "mouse", button: 0, clientX: 250, clientY: 45,
   });
   fireEvent.pointerUp(table, {
-    pointerId: 1, pointerType: "mouse", button: 0, clientX: 250, clientY: 90,
+    pointerId: 1, pointerType: "mouse", button: 0, clientX: 250, clientY: 45,
   });
 
-  expect(pane("remote").querySelectorAll(".sftp-file-row.selected")).toHaveLength(3);
+  expect(queryAll).not.toHaveBeenCalledWith(".sftp-file-row");
+  const selected = pane("remote").querySelectorAll<HTMLButtonElement>(".sftp-file-row.selected");
+  expect(Array.from(selected, item => item.dataset.path)).toEqual(["/root/two.txt", "/root/three.txt"]);
 });
 
 test("dragging a selected SFTP row carries the entire selection", async () => {
