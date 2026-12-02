@@ -124,5 +124,15 @@
   "readFileChunk": "读取大文件片段",
   "uploadFile": "上传选定文件",
   "downloadFile": "下载文件",
-  "transferStatus": "传输状态"
+  "transferStatus": "传输状态",
+  "systemOverview": "系统概况",
+  "systemDisk": "磁盘容量",
+  "systemProcesses": "系统进程",
+  "systemNetwork": "监听端口",
+  "dockerContainers": "Docker 容器",
+  "dockerImages": "Docker 镜像",
+  "dockerStats": "Docker 资源占用",
+  "dockerInspect": "容器状态",
+  "dockerLogs": "容器日志",
+  "dockerContainerAction": "容器启停重启"
 }
