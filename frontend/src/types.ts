@@ -87,7 +87,7 @@ export interface AIProvider {
   models: AIModel[];
 }
 export type AIToolIcon = "terminal" | "folder-open" | "file-pen-line" | "file-text";
-export type AIToolTitleKey = "terminalCommand" | "listDirectory" | "readFile" | "writeFile" | "processStart" | "processStatus" | "processOutput" | "processList" | "processTerminate" | "readFileRange" | "editFileBlock" | "searchFiles" | "searchFileContent";
+export type AIToolTitleKey = "terminalCommand" | "listDirectory" | "readFile" | "writeFile" | "processStart" | "processStatus" | "processOutput" | "processList" | "processTerminate" | "readFileRange" | "editFileBlock" | "searchFiles" | "searchFileContent" | "createFile" | "createDirectory" | "moveFile" | "deleteFile" | "changeFilePermissions";
 export type AIToolDetailArg = "command" | "path" | "process_id";
 export interface AIToolPresentation {
   icon: AIToolIcon;
