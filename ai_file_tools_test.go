@@ -56,3 +56,16 @@ func TestAIFileToolsPreserveApprovalBoundaries(t *testing.T) {
 		if !edit.approval(aiToolPolicyContext{mode:mode,args:aiToolArguments{Path:"/etc/config"},canonicalPath:"/etc/config"}).Required{t.Fatal("system edit bypassed approval")}
 	}
 }
+
+func TestAIMutationToolsAlwaysRequireApproval(t *testing.T) {
+	r:=newAIToolRegistry()
+	for _,name:=range []string{"sftp_create_file","sftp_mkdir","sftp_move","sftp_delete","sftp_chmod"}{
+		def,ok:=r.lookup(name)
+		if !ok||def.mutationOperation==""{t.Fatal("missing validation wiring",name)}
+		for _,mode:=range []string{"auto","review"}{
+			if !def.approval(aiToolPolicyContext{mode:mode,args:aiToolArguments{Path:"/project/a",Destination:"/project/b"}}).Required{t.Fatal("approval bypass",name,mode)}
+			p:=def.approval(aiToolPolicyContext{mode:mode,args:aiToolArguments{Path:"/project/a",Destination:"/etc/shadow"}})
+			if !p.Required||p.Policy!="sensitive"{t.Fatal("sensitive destination missed",name,mode)}
+		}
+	}
+}
