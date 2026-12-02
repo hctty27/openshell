@@ -366,44 +366,15 @@ func (a *App) runAI(ctx context.Context, cancel context.CancelFunc, taskID strin
 				"在当前已打开的 Python 解释器中执行一段 Python 代码。")
 		}
 	}
-	toolSpec := []map[string]any{{
-		"type": "function",
-		"function": map[string]any{
-			"name": "ssh_exec", "description": toolDescription,
-			"parameters": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"target": map[string]any{"type":"string", "description":aiPromptText(language, "Current-task target alias", "本次任务的 target 别名")},
-					"command": map[string]any{"type":"string", "description":aiPromptText(language, "Command, SQL or code for the current terminal", "当前终端执行的命令、SQL 或代码")},
-					"needs_confirmation": map[string]any{"type":"boolean", "description":aiPromptText(language, "In review mode, set true only for meaningful contextual risk; keep false for routine build/test and project-local dependency tasks", "自动审查模式下，仅当存在实质性风险时设为 true；常规构建/测试和项目本地依赖操作保持 false")},
-					"reason": map[string]any{"type":"string", "description":aiPromptText(language, "Command purpose or approval rationale", "执行目的或确认理由")},
-				},
-				"required": []string{"target","command","needs_confirmation"},
-			},
-		},
-	}}
-	toolSpec = append(toolSpec,
-		map[string]any{"type":"function","function":map[string]any{
-			"name":"sftp_list","description":aiPromptText(language, "List a directory on the authorized server", "列出授权服务器的远程目录"),
-			"parameters":map[string]any{"type":"object","properties":map[string]any{
-				"target":map[string]any{"type":"string"},"path":map[string]any{"type":"string"},
-			},"required":[]string{"target","path"}},
-		}},
-		map[string]any{"type":"function","function":map[string]any{
-			"name":"sftp_read","description":aiPromptText(language, "Read a remote UTF-8 file and its revision; always read before writing", "读取授权服务器上的 UTF-8 文本文件并返回修订版本；修改文件前先读取"),
-			"parameters":map[string]any{"type":"object","properties":map[string]any{
-				"target":map[string]any{"type":"string"},"path":map[string]any{"type":"string"},
-			},"required":[]string{"target","path"}},
-		}},
-		map[string]any{"type":"function","function":map[string]any{
-			"name":"sftp_write","description":aiPromptText(language, "Write remote UTF-8 text with optimistic revision checking; request approval when needed", "使用乐观锁版本号保存远程 UTF-8 文本；自动审查模式下由模型决定是否申请确认"),
-			"parameters":map[string]any{"type":"object","properties":map[string]any{
-				"target":map[string]any{"type":"string"},"path":map[string]any{"type":"string"},
-				"revision":map[string]any{"type":"string"},"content":map[string]any{"type":"string"},
-				"needs_confirmation":map[string]any{"type":"boolean"},"reason":map[string]any{"type":"string"},
-			},"required":[]string{"target","path","revision","content","needs_confirmation"}},
-		}},
-	)
+	toolRegistry := newAIToolRegistry()
+	toolSpecContext := aiToolSpecContext{
+		language: language, terminalMode: terminalLease != nil,
+		sshExecDescription: toolDescription,
+	}
+	if terminalLease != nil {
+		toolSpecContext.terminalProgram = terminalLease.Program()
+	}
+	toolSpec := toolRegistry.specs(toolSpecContext)
 	// Previous turns are reference material, not executable tool calls.
 	// Keep current turn's tool-call/result pairs intact for API protocol compliance.
 	historyEnd := len(c.Messages) - 1
@@ -442,12 +413,15 @@ func (a *App) runAI(ctx context.Context, cancel context.CancelFunc, taskID strin
 			func(delta string) { a.emit("ai:delta", map[string]any{"taskId":taskID,"conversationId":c.ID,"text":delta}) })
 		if err != nil { end("failed", err.Error()); return }
 		if promptTokens > 0 { c.Context.LastPromptTokens = promptTokens }
+		for i := range msg.ToolCalls {
+			msg.ToolCalls[i].Presentation = toolRegistry.presentation(msg.ToolCalls[i].Function.Name)
+		}
 		c.Messages = append(c.Messages, msg)
 		if err := a.store.SaveAIConversation(context.Background(), c); err != nil { end("failed",err.Error()); return }
 		a.emit("ai:conversation", c)
 		if len(msg.ToolCalls) == 0 { end("completed",""); return }
 		for _, call := range msg.ToolCalls {
-			result := a.executeAITool(ctx, taskID, call, allowed, c.Mode, terminalLease)
+			result := a.executeAIToolWithRegistry(toolRegistry, ctx, taskID, call, allowed, c.Mode, terminalLease)
 			c.Messages = append(c.Messages, store.AIMessage{Role:"tool", ToolCallID:call.ID, Content:result.Output, Status:result.Status, ExitCode:result.ExitCode})
 			if err := a.store.SaveAIConversation(context.Background(), c); err != nil { end("failed",err.Error()); return }
 			a.emit("ai:conversation",c)
@@ -485,121 +459,6 @@ func aiCommandResult(output string) aiToolResult {
 }
 
 func aiToolFailed(output string) aiToolResult { return aiToolResult{Output: aiReadableError(output), Status: "failed"} }
-
-func (a *App) executeAITool(ctx context.Context, taskID string, call store.AIToolCall, allowed map[string]domain.ConnectionRef, mode string, terminalLease *sshclient.AITerminalLease) aiToolResult {
-	var args struct {
-		Target string `json:"target"`
-		Command string `json:"command"`
-		Path string `json:"path"`
-		Revision string `json:"revision"`
-		Content string `json:"content"`
-		NeedsConfirmation bool `json:"needs_confirmation"`
-		Reason string `json:"reason"`
-	}
-	if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil { return aiToolFailed("invalid tool arguments: " + err.Error()) }
-	ref, ok := allowed[args.Target]
-	if !ok { return aiToolFailed("The target is expired or not authorized. Use only the target aliases listed for this task; never reuse historical tab_id values.") }
-	command := args.Command
-	workingDirectoryNeedsApproval := false
-	workingDirectoryNote := ""
-	if call.Function.Name == "ssh_exec" {
-		if workingDirectory, ok := aiShellWorkingDirectory(command); ok {
-			if a.sftp == nil {
-				workingDirectoryNeedsApproval = true
-			} else if canonical, linked, err := a.sftp.AIResolveRemotePath(ref, workingDirectory); err != nil {
-				workingDirectoryNeedsApproval = true
-			} else {
-				workingDirectoryNeedsApproval = linked
-				if rewritten, ok := aiShellReplaceWorkingDirectory(command, canonical); ok {
-					command = rewritten
-					if canonical != workingDirectory {
-						workingDirectoryNote = " (resolved directory: " + canonical + ")"
-					}
-				} else {
-					workingDirectoryNeedsApproval = true
-				}
-			}
-		}
-		args.Command = command
-	}
-	summary := args.Command
-	if summary == "" { summary = call.Function.Name + ": " + args.Path }
-	summary += workingDirectoryNote
-	program := ""
-	if terminalLease != nil { program = terminalLease.Program() }
-	// Resolve SFTP aliases before deciding what data the model may access.
-	// A request for /tmp/link must also be checked against its real target.
-	canonicalPath := args.Path
-	sftpLinked := false
-	sftpTool := call.Function.Name == "sftp_list" || call.Function.Name == "sftp_read" || call.Function.Name == "sftp_write"
-	if sftpTool {
-		var err error
-		canonicalPath, sftpLinked, err = a.sftp.AIResolveRemotePath(ref, args.Path)
-		if err != nil { return aiToolFailed("Cannot verify AI SFTP path: " + err.Error()) }
-		if canonicalPath != args.Path { summary += " (resolved: " + canonicalPath + ")" }
-	}
-	// Approval is decided by OpenShell. The model's needs_confirmation flag can
-	// only add a confirmation step, never remove one required by policy.
-	policy := aiToolApproval(mode, call.Function.Name, program, args.Command, args.Path, args.NeedsConfirmation)
-	if workingDirectoryNeedsApproval && !policy.Required { policy = aiApprovalPolicy{true, "unverified"} }
-	if sftpTool {
-		policy = aiSFTPApprovalPolicy(mode, call.Function.Name, args.Path, canonicalPath, sftpLinked, args.NeedsConfirmation)
-	}
-	if policy.Required {
-		approvalID := domain.NewID()
-		ch := make(chan bool, 1)
-		a.aiMu.Lock()
-		if a.aiApprovals == nil { a.aiApprovals = make(map[string]chan bool) }
-		a.aiApprovals[approvalID] = ch
-		a.aiMu.Unlock()
-		defer func() { a.aiMu.Lock();delete(a.aiApprovals,approvalID);a.aiMu.Unlock() }()
-		a.emit("ai:approval",map[string]any{"taskId":taskID,"approvalId":approvalID,"command":summary,"reason":args.Reason,"tabId":ref.TabID,"policy":policy.Policy,"tool":call.Function.Name,"callId":call.ID})
-		select {
-		case approved:=<-ch:
-			if !approved { return aiToolResult{Output:"The user rejected this action. Do not retry it without asking the user.", Status:"rejected"} }
-		case <-ctx.Done(): return aiToolResult{Output:"The task was cancelled.", Status:"cancelled"}
-		}
-	}
-	a.emit("ai:tool",map[string]any{"taskId":taskID,"tabId":ref.TabID,"command":summary})
-	execCtx,cancel:=context.WithTimeout(ctx,45*time.Second)
-	defer cancel()
-	switch call.Function.Name {
-	case "ssh_exec":
-		if len(args.Command) == 0 || len(args.Command) > 8192 { return aiToolFailed("invalid command length") }
-		if terminalLease != nil {
-			if ref != terminalLease.Ref() { return aiToolFailed("the terminal target is not part of this authorization") }
-			output,err := terminalLease.Run(execCtx,args.Command)
-			if err != nil { return aiToolFailed("terminal execution failed: "+err.Error()) }
-			result := aiCommandResult(output)
-			if result.Status == "unknown" && (program == "redis" || program == "python" || program == "psql") {
-				result.Status = "success"
-			}
-			return result
-		}
-		return a.executeAICommand(execCtx,ref,args.Command)
-	case "sftp_list":
-		entries,err:=a.SFTPList(ref,"remote",canonicalPath)
-		if err!=nil{return aiToolFailed(err.Error())}
-		if len(entries)>120 {entries=entries[:120]}
-		b,_:=json.Marshal(entries)
-		return aiToolResult{Output:truncateAIOutput(string(b),65536), Status:"success"}
-	case "sftp_read":
-		doc,err:=a.SFTPReadRemoteText(ref,canonicalPath)
-		if err!=nil{return aiToolFailed(err.Error())}
-		if len(doc.Content)>65536 {return aiToolFailed("The file exceeds the AI read limit (64 KiB); narrow the range, for example with head or grep.")}
-		b,_:=json.Marshal(doc)
-		return aiToolResult{Output:string(b), Status:"success"}
-	case "sftp_write":
-		if len(args.Content)>65536 {return aiToolFailed("AI write content exceeds 64 KiB")}
-		// The revision must come from sftp_read so stale content never overwrites the server file.
-		if args.Revision=="" {return aiToolFailed("missing file revision; call sftp_read first")}
-		doc,err:=a.SFTPSaveRemoteText(ref,canonicalPath,args.Revision,args.Content)
-		if err!=nil{return aiToolFailed(err.Error())}
-		return aiToolResult{Output:fmt.Sprintf("saved, revision=%s",doc.Revision), Status:"success"}
-	default:
-		return aiToolFailed("unknown tool")
-	}
-}
 
 // aiHistoryContext retains the conversation while removing stale executable references.
 // Stored messages are not modified, so history remains available to the UI.
@@ -848,17 +707,30 @@ func aiConversationScope(c store.AIConversation) (string, string) {
 
 // aiWireMessage is the OpenAI-compatible message shape. UI-only fields such as
 // the structured tool status are never sent to the provider.
+type aiWireToolCall struct {
+	ID string `json:"id"`
+	Type string `json:"type"`
+	Function store.AIFunction `json:"function"`
+}
+
 type aiWireMessage struct {
 	Role string `json:"role"`
 	Content string `json:"content"`
-	ToolCalls []store.AIToolCall `json:"tool_calls,omitempty"`
+	ToolCalls []aiWireToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string `json:"tool_call_id,omitempty"`
 }
 
 func aiWireMessages(messages []store.AIMessage) []aiWireMessage {
 	out := make([]aiWireMessage, len(messages))
-	for i, m := range messages {
-		out[i] = aiWireMessage{Role:m.Role, Content:m.Content, ToolCalls:m.ToolCalls, ToolCallID:m.ToolCallID}
+	for i, message := range messages {
+		calls := make([]aiWireToolCall, len(message.ToolCalls))
+		for j, call := range message.ToolCalls {
+			calls[j] = aiWireToolCall{ID: call.ID, Type: call.Type, Function: call.Function}
+		}
+		out[i] = aiWireMessage{
+			Role: message.Role, Content: message.Content,
+			ToolCalls: calls, ToolCallID: message.ToolCallID,
+		}
 	}
 	return out
 }
