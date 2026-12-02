@@ -12,6 +12,8 @@ import (
 )
 
 type aiToolArguments struct {
+	Destination string `json:"destination"`
+	Permissions string `json:"permissions"`
 	Query string `json:"query"`
 	StartLine int `json:"start_line"`
 	LineCount int `json:"line_count"`
@@ -57,6 +59,7 @@ type aiToolExecutionContext struct {
 }
 
 type aiToolDefinition struct {
+	mutationOperation string
 	independentOnly bool
 	name                         string
 	description                  func(aiToolSpecContext) string
@@ -170,6 +173,7 @@ func newAIToolRegistry() *aiToolRegistry {
 
 	definitions = append(definitions, aiProcessDefinitions()...)
 	definitions = append(definitions, aiFileDefinitions()...)
+	definitions = append(definitions, aiMutationDefinitions()...)
 	registry := &aiToolRegistry{
 		processes: newAIProcessManager(),
 		ordered: definitions,
@@ -353,6 +357,17 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 		}
 	}
 
+	if definition.mutationOperation != "" {
+		if a.sftp == nil { return aiToolFailed("SFTP is unavailable for this connection") }
+		checkCtx, checkCancel := context.WithTimeout(ctx,45*time.Second)
+		err := a.sftp.AIValidateMutation(checkCtx,ref,aiMutationRequest(definition.mutationOperation,args))
+		checkCancel()
+		if err != nil { return aiToolFailed("Cannot verify AI file operation: "+err.Error()) }
+		summary = definition.name + ": " + args.Path
+		if definition.mutationOperation == "move" { summary += " -> " + args.Destination }
+		if definition.mutationOperation == "chmod" { summary += " mode=" + args.Permissions }
+		if definition.mutationOperation == "create" { summary += fmt.Sprintf(" (%d bytes)",len(args.Content)) }
+	}
 	policy := definition.approval(aiToolPolicyContext{
 		mode:                          mode,
 		program:                       program,
