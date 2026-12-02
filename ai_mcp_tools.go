@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 
 	"github.com/hctty27/openshell/internal/store"
 )
@@ -16,7 +17,9 @@ func aiMCPArguments(raw json.RawMessage)(json.RawMessage,error){
 	d:=json.NewDecoder(bytes.NewReader(raw));d.UseNumber()
 	if err:=d.Decode(&args);err!=nil||args==nil||!json.Valid(raw){return nil,errors.New("MCP arguments must be a JSON object")}
 	// Normalize once, so approval and the actual outbound payload are identical.
-	return json.Marshal(args)
+	normalized,err:=json.Marshal(args)
+	if err!=nil||len(normalized)>aiMCPArgumentLimit{return nil,errors.New("normalized MCP arguments exceed limits")}
+	return normalized,nil
 }
 
 func(r *aiToolRegistry) addMCP(servers []aiMCPServer){
@@ -46,6 +49,7 @@ func executeAIMCPServers(_ *App,_ context.Context,in aiToolExecutionContext)aiTo
 	type info struct{ID string `json:"server_id"`;Tools []string `json:"allowed_tools"`}
 	out:=[]info{}
 	for _,s:=range in.registry.mcpServers{out=append(out,info{ID:s.ID,Tools:s.AllowedTools})}
+	sort.Slice(out,func(i,j int)bool{return out[i].ID<out[j].ID})
 	return aiProcessResult(out)
 }
 
