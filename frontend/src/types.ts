@@ -272,3 +272,15 @@ export interface NativeZmodemReadiness {
   code: string;
   message: string;
 }
+
+export interface AIMCPServer {
+  id: string;
+  enabled: boolean;
+  transport?: "http" | "stdio";
+  url?: string;
+  tokenEnv?: string;
+  command?: string;
+  args?: string[];
+  env?: string[];
+  allowedTools: string[];
+}
