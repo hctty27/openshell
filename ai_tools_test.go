@@ -10,7 +10,7 @@ import (
 
 func TestAIToolRegistryKeepsExistingToolContracts(t *testing.T) {
 	registry := newAIToolRegistry()
-	specs := registry.specs(aiToolSpecContext{language: "zh-CN"})
+	specs := registry.specs(aiToolSpecContext{language: "zh-CN", terminalMode: true})
 	wantNames := []string{"ssh_exec", "sftp_list", "sftp_read", "sftp_write"}
 	if len(specs) != len(wantNames) {
 		t.Fatalf("got %d tool specs, want %d", len(specs), len(wantNames))
@@ -115,5 +115,19 @@ func TestAIToolPresentationIsPersistedButNotSentToProvider(t *testing.T) {
 	}
 	if !strings.Contains(string(wire), `"name":"ssh_exec"`) || !strings.Contains(string(wire), `"arguments"`) {
 		t.Fatalf("provider tool-call payload lost its protocol fields: %s", wire)
+	}
+}
+
+func TestAIProcessToolsOnlyAdvertisedForIndependentExecution(t *testing.T) {
+	registry := newAIToolRegistry()
+	specs := registry.specs(aiToolSpecContext{})
+	want := []string{"ssh_exec", "sftp_list", "sftp_read", "sftp_write", "process_start", "process_status", "process_output", "process_list", "process_terminate"}
+	if len(specs) != len(want) { t.Fatalf("got %d tools",len(specs)) }
+	for i, name := range want {
+		fn := specs[i]["function"].(map[string]any)
+		if fn["name"] != name { t.Fatalf("unexpected tool: %v",fn["name"]) }
+		def, ok := registry.lookup(name)
+		if !ok || def.execute == nil || def.approval == nil { t.Fatalf("missing wiring for %s",name) }
+		if i >= 4 && (!def.independentOnly || def.presentation.TitleKey == "") { t.Fatalf("invalid process definition: %s",name) }
 	}
 }
