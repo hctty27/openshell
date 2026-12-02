@@ -11,7 +11,7 @@ import (
 func TestAIToolRegistryKeepsExistingToolContracts(t *testing.T) {
 	registry := newAIToolRegistry()
 	specs := registry.specs(aiToolSpecContext{language: "zh-CN", terminalMode: true})
-	wantNames := []string{"ssh_exec", "sftp_list", "sftp_read", "sftp_write"}
+	wantNames := []string{"ssh_exec", "sftp_list", "sftp_read", "sftp_write", "sftp_read_range", "sftp_edit", "sftp_search_files", "sftp_search_content"}
 	if len(specs) != len(wantNames) {
 		t.Fatalf("got %d tool specs, want %d", len(specs), len(wantNames))
 	}
@@ -21,6 +21,10 @@ func TestAIToolRegistryKeepsExistingToolContracts(t *testing.T) {
 		"sftp_list": {"target", "path"},
 		"sftp_read": {"target", "path"},
 		"sftp_write": {"target", "path", "revision", "content", "needs_confirmation"},
+		"sftp_read_range": {"target", "path", "start_line", "line_count"},
+		"sftp_edit": {"target", "path", "revision", "old_text", "new_text", "expected_replacements", "needs_confirmation"},
+		"sftp_search_files": {"target", "path", "query"},
+		"sftp_search_content": {"target", "path", "query"},
 	}
 	for index, spec := range specs {
 		if spec["type"] != "function" {
@@ -121,13 +125,13 @@ func TestAIToolPresentationIsPersistedButNotSentToProvider(t *testing.T) {
 func TestAIProcessToolsOnlyAdvertisedForIndependentExecution(t *testing.T) {
 	registry := newAIToolRegistry()
 	specs := registry.specs(aiToolSpecContext{})
-	want := []string{"ssh_exec", "sftp_list", "sftp_read", "sftp_write", "process_start", "process_status", "process_output", "process_list", "process_terminate"}
+	want := []string{"ssh_exec", "sftp_list", "sftp_read", "sftp_write", "process_start", "process_status", "process_output", "process_list", "process_terminate", "sftp_read_range", "sftp_edit", "sftp_search_files", "sftp_search_content"}
 	if len(specs) != len(want) { t.Fatalf("got %d tools",len(specs)) }
 	for i, name := range want {
 		fn := specs[i]["function"].(map[string]any)
 		if fn["name"] != name { t.Fatalf("unexpected tool: %v",fn["name"]) }
 		def, ok := registry.lookup(name)
 		if !ok || def.execute == nil || def.approval == nil { t.Fatalf("missing wiring for %s",name) }
-		if i >= 4 && (!def.independentOnly || def.presentation.TitleKey == "") { t.Fatalf("invalid process definition: %s",name) }
+		if i >= 4 && i < 9 && (!def.independentOnly || def.presentation.TitleKey == "") { t.Fatalf("invalid process definition: %s",name) }
 	}
 }
