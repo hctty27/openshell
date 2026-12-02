@@ -44,6 +44,7 @@ type aiRemoteProcess struct {
 	ctx context.Context
 	cancel context.CancelFunc
 	started time.Time
+	ended time.Time
 
 	mu sync.Mutex
 	state string
@@ -155,9 +156,11 @@ func (p *aiRemoteProcess) snapshotLocked() aiProcessSnapshot {
 	if (state == "starting" || state == "running") && p.ctx.Err() != nil {
 		state = "stopping"
 	}
+	elapsed := time.Since(p.started)
+	if !p.ended.IsZero() { elapsed = p.ended.Sub(p.started) }
 	return aiProcessSnapshot{
 		ID: p.id, State: state, ExitCode: p.exitCode, Detail: p.detail,
-		ElapsedMS: time.Since(p.started).Milliseconds(), OldestOffset: p.base, EndOffset: p.base + int64(len(p.data)),
+		ElapsedMS: elapsed.Milliseconds(), OldestOffset: p.base, EndOffset: p.base + int64(len(p.data)),
 	}
 }
 
@@ -170,6 +173,7 @@ func (p *aiRemoteProcess) snapshot() aiProcessSnapshot {
 func (p *aiRemoteProcess) finish(state, detail string, code *int) {
 	p.mu.Lock()
 	p.state, p.detail, p.exitCode = state, detail, code
+	p.ended = time.Now()
 	close(p.done)
 	p.notifyLocked()
 	p.mu.Unlock()
