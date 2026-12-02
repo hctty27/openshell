@@ -12,7 +12,7 @@ const blank = (): Draft => draftFrom({ id: "", enabled: false, transport: "http"
 const lines = (s: string) => s.split(/\r?\n/).map(v => v.trim()).filter(Boolean);
 
 function serialize(d: Draft): AIMCPServer {
-  const base = { id: d.id.trim(), enabled: d.enabled, transport: d.transport || "http", allowedTools: lines(d.toolsText) };
+  const base = { id: d.id.trim(), enabled: d.enabled, transport: d.transport || "http", protocolVersion: d.transport === "stdio" && d.protocolVersion === "2026-07-28" ? undefined : d.protocolVersion, allowedTools: lines(d.toolsText) };
   if (base.transport !== "stdio") return { ...base, url: d.url?.trim() ?? "", tokenEnv: d.tokenEnv?.trim() ?? "" };
   const args: unknown = JSON.parse(d.argsText);
   if (!Array.isArray(args) || args.some(v => typeof v !== "string")) throw new Error(t("settings:mcpArgsInvalid"));
@@ -82,6 +82,9 @@ export default function AIMCPSettings({ onDirtyChange }: { onDirtyChange?(dirty:
       <label>{t("settings:mcpId")}<input value={d.id} maxLength={64} onChange={e => update(i, { id: e.target.value })} /></label>
       <label>{t("settings:mcpTransport")}<select value={d.transport || "http"} onChange={e => update(i, { transport: e.target.value as AIMCPServer["transport"] })}>
         <option value="http">Streamable HTTP</option><option value="stdio">stdio</option>
+      </select></label>
+      <label>Protocol<select value={d.protocolVersion || "2025-11-25"} onChange={e => update(i, { protocolVersion: e.target.value as AIMCPServer["protocolVersion"] })}>
+        <option value="2025-11-25">2025-11-25</option><option value="2025-06-18">2025-06-18</option>{d.transport !== "stdio" && <option value="2026-07-28">2026-07-28</option>}
       </select></label>
       <label className="settings-ai-runtime-row">{t("settings:mcpEnabled")}<input type="checkbox" className="settings-switch" checked={d.enabled} onChange={e => update(i, { enabled: e.target.checked })} /></label>
       {d.transport === "stdio" ? <>
