@@ -134,5 +134,8 @@
   "dockerStats": "Docker 资源占用",
   "dockerInspect": "容器状态",
   "dockerLogs": "容器日志",
-  "dockerContainerAction": "容器启停重启"
+  "dockerContainerAction": "容器启停重启",
+  "mcpServers": "已启用 MCP 服务",
+  "mcpList": "发现外部 MCP 工具",
+  "mcpCall": "调用外部 MCP 工具"
 }
