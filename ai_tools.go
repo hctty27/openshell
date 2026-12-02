@@ -12,6 +12,9 @@ import (
 )
 
 type aiToolArguments struct {
+	ContainerID string `json:"container_id"`
+	ContainerAction string `json:"action"`
+	LogLines int `json:"lines"`
 	TransferID string `json:"transfer_id"`
 	ByteLength int `json:"length"`
 	Tail bool `json:"tail"`
@@ -65,6 +68,7 @@ type aiToolExecutionContext struct {
 }
 
 type aiToolDefinition struct {
+	fixedCommand func(aiToolArguments)(string,error)
 	transferDirection string
 	mutationOperation string
 	independentOnly bool
@@ -183,6 +187,7 @@ func newAIToolRegistry() *aiToolRegistry {
 	definitions = append(definitions, aiFileDefinitions()...)
 	definitions = append(definitions, aiMutationDefinitions()...)
 	definitions = append(definitions, aiTransferDefinitions()...)
+	definitions = append(definitions, aiOpsDefinitions()...)
 	registry := &aiToolRegistry{
 		processes: newAIProcessManager(),
 		transfers: &aiTransfers{},
@@ -292,7 +297,7 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 		return aiToolFailed("unknown tool")
 	}
 
-	if definition.independentOnly && terminalLease != nil { return aiToolFailed("Process tools require independent SSH execution") }
+	if definition.independentOnly && terminalLease != nil { return aiToolFailed("This tool requires independent SSH execution") }
 	var args aiToolArguments
 	if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
 		return aiToolFailed("invalid tool arguments: " + err.Error())
@@ -308,6 +313,11 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 		if _, err := registry.processes.lookup(ref, args.ProcessID); err != nil { return aiToolFailed(err.Error()) }
 	}
 	if definition.name == "process_terminate" && args.ProcessID == "" { return aiToolFailed("missing process_id") }
+	if definition.fixedCommand != nil {
+		command,err := definition.fixedCommand(args)
+		if err != nil { return aiToolFailed(err.Error()) }
+		args.Command = command
+	}
 	command := args.Command
 	workingDirectoryNeedsApproval := false
 	workingDirectoryNote := ""
