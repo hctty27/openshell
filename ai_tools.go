@@ -195,10 +195,14 @@ func aiSSHExecDescription(input aiToolSpecContext) string {
 		return aiPromptText(input.language,
 			"Execute one Python snippet inside the existing interactive Python interpreter.",
 			"在当前已打开的 Python 解释器中执行一段 Python 代码。")
-	default:
+	case "shell":
 		return aiPromptText(input.language,
 			"Run a non-interactive command in the authorized visible SSH PTY, preserving the current working directory and shell environment. Never use vim, top or tail -f.",
 			"在用户正在查看的已授权 SSH PTY 终端中执行一条非交互命令，保留当前目录和 Shell 环境。不要使用 vim、top、tail -f 等交互程序。")
+	default:
+		return aiPromptText(input.language,
+			"Run a simple non-interactive command or a recognized project build/test workflow through an independent SSH channel. Use SFTP tools for ordinary project file reads and writes. Unknown commands and complex shell syntax remain approval-gated.",
+			"在已授权 SSH 会话中通过独立 SSH channel 执行简单命令或已识别的项目构建/测试流程，不影响用户当前终端。普通项目文件读写请使用 SFTP 工具；未知命令和复杂 Shell 语法仍需审批。")
 	}
 }
 
