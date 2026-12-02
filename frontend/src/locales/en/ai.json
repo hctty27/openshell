@@ -106,5 +106,10 @@
   "approvalPolicy_dangerous": "This command can delete data, stop services or run downloaded code, so it always needs your approval.",
   "approvalPolicy_sensitive": "This touches credentials or secrets (for example SSH keys, /etc/shadow or .env). The content would be sent to the AI provider.",
   "approvalPolicy_opaque": "OpenShell cannot tell what this command runs or opens (it uses $(...), a variable or eval), so it always needs your approval.",
-  "awaitingApproval": "Waiting for your approval"
+  "awaitingApproval": "Waiting for your approval",
+  "processStart": "Start process",
+  "processStatus": "Process status",
+  "processOutput": "Read process output",
+  "processList": "List task processes",
+  "processTerminate": "Terminate process"
 }
