@@ -111,5 +111,9 @@
   "processStatus": "进程状态",
   "processOutput": "读取进程日志",
   "processList": "查看任务进程",
-  "processTerminate": "终止进程"
+  "processTerminate": "终止进程",
+  "readFileRange": "分段读取文件",
+  "editFileBlock": "局部编辑文件",
+  "searchFiles": "搜索文件名",
+  "searchFileContent": "搜索文件内容"
 }
