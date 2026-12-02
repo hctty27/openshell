@@ -20,6 +20,7 @@ const aiMCPResponseLimit = 256 * 1024
 const aiMCPArgumentLimit = 16 * 1024
 
 type aiMCPHTTP struct {
+	stdio *aiMCPStdio
 	server aiMCPServer
 	client *http.Client
 	token string
@@ -36,6 +37,7 @@ type aiMCPReply struct {
 
 func aiMCPNewHTTP(s aiMCPServer)(*aiMCPHTTP,error){
 	if err:=aiMCPValidateServer(s);err!=nil{return nil,err}
+	if s.Transport=="stdio"{return nil,errors.New("not an HTTP MCP server")}
 	token:=""
 	if s.TokenEnv!=""{
 		token=os.Getenv(s.TokenEnv)
@@ -102,6 +104,7 @@ func(m *aiMCPHTTP) rpc(ctx context.Context,method string,params any,notify bool)
 	if !notify{m.nextID++;id=m.nextID;msg["id"]=id}
 	body,err:=json.Marshal(msg)
 	if err!=nil{return nil,errors.New("cannot encode MCP request")}
+	if m.stdio!=nil{return m.stdio.exchange(ctx,body,id,notify)}
 	resp,err:=m.request(ctx,"POST",body)
 	if err!=nil{return nil,err}
 	defer resp.Body.Close()
@@ -132,6 +135,7 @@ func(m *aiMCPHTTP) initialize(ctx context.Context)error{
 	return err
 }
 func(m *aiMCPHTTP) close(){
+	if m.stdio!=nil{m.stdio.close();return}
 	defer m.client.CloseIdleConnections()
 	if m.session==""{return}
 	ctx,cancel:=context.WithTimeout(context.Background(),2*time.Second);defer cancel()
