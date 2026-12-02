@@ -370,6 +370,9 @@ func (a *App) runAI(ctx context.Context, cancel context.CancelFunc, taskID strin
 	system += aiPromptText(language,
 		"\nUse dedicated SFTP tools for creating files or directories, moving, deleting and chmod. They always require approval. Create does not overwrite; move requires an absent destination; delete only accepts a regular file or empty directory. Never fall back to shell commands to bypass a refusal or failed validation. New file content is limited to 64 KiB.",
 		"\n创建文件或目录、移动、删除及 chmod 使用专用 SFTP 工具，均需审批。创建不覆盖已有文件，移动要求目标不存在，删除仅支持普通文件或空目录。不得通过 Shell 绕过用户拒绝或校验失败。新文件内容最多 64 KiB。")
+	system += aiPromptText(language,
+		"\nFor large UTF-8 logs use sftp_read_chunk with offset/length or tail, then next_offset; metadata checks do not prove content identity. For upload/download use the dedicated SFTP transfer tools, which require approval and native user file selection. Never request or infer a local path. Poll transfer_status until completed, failed or cancelled; do not report queued/running as successful. Do not retry a cancelled picker without asking.",
+		"\n大 UTF-8 日志使用 sftp_read_chunk 按 offset/length 或 tail 读取，再用 next_offset 翻页；元数据校验不代表内容完全一致。上传下载使用专用 SFTP 工具，需审批和用户系统选择器选定本地路径。不要要求或推测本地路径。持续查询 transfer_status，直到完成、失败或取消；不能把排队或运行中当成成功。用户取消选择器后不要擅自重试。")
 	toolSpec := toolRegistry.specs(toolSpecContext)
 	// Previous turns are reference material, not executable tool calls.
 	// Keep current turn's tool-call/result pairs intact for API protocol compliance.
@@ -416,8 +419,8 @@ func (a *App) runAI(ctx context.Context, cancel context.CancelFunc, taskID strin
 		if err := a.store.SaveAIConversation(context.Background(), c); err != nil { end("failed",err.Error()); return }
 		a.emit("ai:conversation", c)
 		if len(msg.ToolCalls) == 0 {
-			if toolRegistry.processes.hasActive() {
-				end("failed", aiPromptText(language, "AI ended with an unfinished SSH process; cancellation requested, remote termination is not guaranteed.", "AI 在 SSH 进程尚未完成时结束，已请求取消，远端终止未必得到确认。"))
+			if toolRegistry.processes.hasActive() || (a.sftp != nil && toolRegistry.transfers.active(a.sftp)) {
+				end("failed", aiPromptText(language, "AI ended with an unfinished SSH process or transfer; cancellation requested, remote completion is not guaranteed.", "AI 在 SSH 进程或文件传输尚未完成时结束，已请求取消，远端结果未必得到确认。"))
 			} else { end("completed","") }
 			return
 		}
