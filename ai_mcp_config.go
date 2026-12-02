@@ -21,6 +21,7 @@ type aiMCPServer struct {
 	ID string `json:"id"`
 	Enabled bool `json:"enabled"`
 	Transport string `json:"transport,omitempty"`
+	ProtocolVersion string `json:"protocolVersion,omitempty"`
 	URL string `json:"url,omitempty"`
 	Command string `json:"command,omitempty"`
 	Args []string `json:"args,omitempty"`
@@ -34,6 +35,8 @@ type aiMCPConfig struct {
 
 func aiMCPValidateServer(s aiMCPServer) error {
 	if !aiMCPName.MatchString(s.ID) {return errors.New("invalid MCP server ID")}
+	if s.ProtocolVersion!=""&&s.ProtocolVersion!="2025-11-25"&&s.ProtocolVersion!="2025-06-18"&&s.ProtocolVersion!="2026-07-28"{return errors.New("unsupported MCP protocol version")}
+	if s.Transport=="stdio"&&s.ProtocolVersion=="2026-07-28"{return errors.New("new protocol is currently supported only for HTTP")}
 	if s.Transport=="stdio"{
 		if s.URL!=""||s.TokenEnv!=""||!filepath.IsAbs(s.Command)||len(s.Command)>4096||strings.ContainsAny(s.Command,"\x00\r\n"){return errors.New("stdio requires an absolute executable path and no URL or tokenEnv")}
 		if len(s.Args)>64||len(s.Env)>32{return errors.New("stdio argument or environment limit exceeded")}
