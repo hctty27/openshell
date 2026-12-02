@@ -2,6 +2,10 @@
 
 ## 未发布
 
+## 1.0.46 — 2026-12-02
+
+- refactor(ai): centralize AI tool registry (#336)
+
 ## 1.0.45 — 2026-12-02
 
 - perf(ssh): speed up continuous terminal output (#335)
