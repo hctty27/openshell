@@ -35,8 +35,10 @@ Never approve sending secrets or private server data to an untrusted destination
 
 ## Scope of this implementation
 
-- Streamable HTTP JSON or SSE responses; legacy protocol revisions 2025-11-25
-  and 2025-06-18; initialize, tools/list, tools/call and best-effort session close.
+- Streamable HTTP JSON or SSE and local stdio via official Go SDK v1.9.0.
+  Legacy protocol revisions 2025-11-25 (default) and 2025-06-18;
+  HTTP also supports opt-in 2026-07-28 stateless negotiation. Select the protocol
+  in Settings → AI → MCP. Tools/list, tools/call and best-effort session close.
 - Each discovery or invocation has its own MCP session; no persistent subscriptions,
   server-initiated callbacks, sampling, elicitation, resources, prompts or images.
 - Up to 8 servers, 64 allowlisted tools per server, 4 discovery pages, 16 KiB
@@ -80,5 +82,9 @@ is not guaranteed. Only configure and test software you trust.
 
 Each discovery/call uses a fresh local process or HTTP session. The settings
 panel supports add/edit/remove, enable/disable, save, and manual connection test.
-The implementation remains a bounded legacy-protocol client using the Go
-standard library, not the official SDK.
+The runtime uses the official Go SDK v1.9.0 for both transports. OpenShell
+keeps its own allowlists, approval policy, bounded response handling and local
+executable restrictions. The previous protocol implementation remains for
+legacy regression fixtures during migration. OAuth is not enabled yet; HTTP
+still uses optional bearer tokens from named environment variables.
+
