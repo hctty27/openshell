@@ -115,5 +115,10 @@
   "readFileRange": "Read file range",
   "editFileBlock": "Edit file block",
   "searchFiles": "Search file names",
-  "searchFileContent": "Search file content"
+  "searchFileContent": "Search file content",
+  "createFile": "Create file",
+  "createDirectory": "Create directory",
+  "moveFile": "Move or rename file",
+  "deleteFile": "Delete file or empty directory",
+  "changeFilePermissions": "Change file permissions"
 }
