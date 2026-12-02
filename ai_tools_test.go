@@ -134,7 +134,7 @@ func TestAIToolPresentationIsPersistedButNotSentToProvider(t *testing.T) {
 func TestAIProcessToolsOnlyAdvertisedForIndependentExecution(t *testing.T) {
 	registry := newAIToolRegistry()
 	specs := registry.specs(aiToolSpecContext{})
-	want := []string{"ssh_exec", "sftp_list", "sftp_read", "sftp_write", "process_start", "process_status", "process_output", "process_list", "process_terminate", "sftp_read_range", "sftp_edit", "sftp_search_files", "sftp_search_content", "sftp_create_file", "sftp_mkdir", "sftp_move", "sftp_delete", "sftp_chmod", "sftp_read_chunk", "sftp_upload", "sftp_download", "transfer_status"}
+	want := []string{"ssh_exec", "sftp_list", "sftp_read", "sftp_write", "process_start", "process_status", "process_output", "process_list", "process_terminate", "sftp_read_range", "sftp_edit", "sftp_search_files", "sftp_search_content", "sftp_create_file", "sftp_mkdir", "sftp_move", "sftp_delete", "sftp_chmod", "sftp_read_chunk", "sftp_upload", "sftp_download", "transfer_status", "system_overview", "system_disk", "system_processes", "system_network", "docker_containers", "docker_images", "docker_stats", "docker_inspect", "docker_logs", "docker_container_action"}
 	if len(specs) != len(want) { t.Fatalf("got %d tools",len(specs)) }
 	for i, name := range want {
 		fn := specs[i]["function"].(map[string]any)
