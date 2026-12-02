@@ -12,6 +12,9 @@ import (
 )
 
 type aiToolArguments struct {
+	ProcessID string `json:"process_id"`
+	Offset int64 `json:"offset"`
+	WaitMS *int `json:"wait_ms"`
 	Target            string `json:"target"`
 	Command           string `json:"command"`
 	Path              string `json:"path"`
@@ -37,6 +40,8 @@ type aiToolPolicyContext struct {
 }
 
 type aiToolExecutionContext struct {
+	taskContext context.Context
+	processes *aiProcessManager
 	taskID        string
 	ref           domain.ConnectionRef
 	args          aiToolArguments
@@ -46,6 +51,7 @@ type aiToolExecutionContext struct {
 }
 
 type aiToolDefinition struct {
+	independentOnly bool
 	name                         string
 	description                  func(aiToolSpecContext) string
 	parameters                   func(language string) map[string]any
@@ -59,6 +65,7 @@ type aiToolDefinition struct {
 // aiToolRegistry is the single backend catalog for model schemas, policy
 // selection, execution dispatch and persisted presentation metadata.
 type aiToolRegistry struct {
+	processes *aiProcessManager
 	ordered []aiToolDefinition
 	byName  map[string]aiToolDefinition
 }
@@ -94,13 +101,7 @@ func newAIToolRegistry() *aiToolRegistry {
 			},
 			presentation: store.AIToolPresentation{Icon: "terminal", TitleKey: "terminalCommand", DetailArg: "command"},
 			resolveWorkingDirectory: true,
-			approval: func(input aiToolPolicyContext) aiApprovalPolicy {
-				policy := aiToolApproval(input.mode, "ssh_exec", input.program, input.args.Command, input.args.Path, input.args.NeedsConfirmation)
-				if input.workingDirectoryNeedsApproval && !policy.Required {
-					return aiApprovalPolicy{Required: true, Policy: "unverified"}
-				}
-				return policy
-			},
+			approval: aiSSHCommandApproval,
 			execute: executeAICommandTool,
 		},
 		{
@@ -161,7 +162,9 @@ func newAIToolRegistry() *aiToolRegistry {
 		},
 	}
 
+	definitions = append(definitions, aiProcessDefinitions()...)
 	registry := &aiToolRegistry{
+		processes: newAIProcessManager(),
 		ordered: definitions,
 		byName:  make(map[string]aiToolDefinition, len(definitions)),
 	}
@@ -169,6 +172,14 @@ func newAIToolRegistry() *aiToolRegistry {
 		registry.byName[definition.name] = definition
 	}
 	return registry
+}
+
+func aiSSHCommandApproval(input aiToolPolicyContext) aiApprovalPolicy {
+	policy := aiToolApproval(input.mode, "ssh_exec", input.program, input.args.Command, input.args.Path, input.args.NeedsConfirmation)
+	if input.workingDirectoryNeedsApproval && !policy.Required {
+		return aiApprovalPolicy{Required: true, Policy: "unverified"}
+	}
+	return policy
 }
 
 func aiSSHExecDescription(input aiToolSpecContext) string {
@@ -220,6 +231,7 @@ func aiSFTPPathParameters() map[string]any {
 func (r *aiToolRegistry) specs(input aiToolSpecContext) []map[string]any {
 	specs := make([]map[string]any, 0, len(r.ordered))
 	for _, definition := range r.ordered {
+		if definition.independentOnly && input.terminalMode { continue }
 		specs = append(specs, map[string]any{
 			"type": "function",
 			"function": map[string]any{
@@ -259,6 +271,7 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 		return aiToolFailed("unknown tool")
 	}
 
+	if definition.independentOnly && terminalLease != nil { return aiToolFailed("Process tools require independent SSH execution") }
 	var args aiToolArguments
 	if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
 		return aiToolFailed("invalid tool arguments: " + err.Error())
@@ -268,6 +281,12 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 		return aiToolFailed("The target is expired or not authorized. Use only the target aliases listed for this task; never reuse historical tab_id values.")
 	}
 
+	if err := ctx.Err(); err != nil { return aiToolResult{Output: "The task was cancelled.", Status: "cancelled"} }
+	// Reject unauthorized handles before displaying a termination approval.
+	if definition.independentOnly && args.ProcessID != "" && definition.name != "process_start" && definition.name != "process_list" {
+		if _, err := registry.processes.lookup(ref, args.ProcessID); err != nil { return aiToolFailed(err.Error()) }
+	}
+	if definition.name == "process_terminate" && args.ProcessID == "" { return aiToolFailed("missing process_id") }
 	command := args.Command
 	workingDirectoryNeedsApproval := false
 	workingDirectoryNote := ""
@@ -296,6 +315,7 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 	if summary == "" {
 		summary = call.Function.Name + ": " + args.Path
 	}
+	if definition.independentOnly && args.ProcessID != "" && definition.name != "process_start" { summary = definition.name + ": " + args.ProcessID }
 	summary += workingDirectoryNote
 
 	program := ""
@@ -356,11 +376,13 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 		}
 	}
 
+	if err := ctx.Err(); err != nil { return aiToolResult{Output: "The task was cancelled.", Status: "cancelled"} }
 	a.emit("ai:tool", map[string]any{"taskId": taskID, "tabId": ref.TabID, "command": summary})
 	execCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 
 	return definition.execute(a, execCtx, aiToolExecutionContext{
+		taskContext: ctx, processes: registry.processes,
 		taskID: taskID, ref: ref, args: args, canonicalPath: canonicalPath,
 		program: program, terminalLease: terminalLease,
 	})
