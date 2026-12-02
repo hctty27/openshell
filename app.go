@@ -39,6 +39,7 @@ type App struct {
 	closing      map[string]domain.ConnectionRef
 	emit         sshclient.EmitFunc
 	quit         func()
+	pickAIUploadFile func() (string, error)
 	pickDirectory func() (string, error)
 	pickNativeZmodemFile func() (string, error)
 	pickNativeZmodemFiles func() ([]string, error)
