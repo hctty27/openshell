@@ -86,10 +86,13 @@ export interface AIProvider {
   hasKey: boolean;
   models: AIModel[];
 }
+export type AIToolIcon = "terminal" | "folder-open" | "file-pen-line" | "file-text";
+export type AIToolTitleKey = "terminalCommand" | "listDirectory" | "readFile" | "writeFile";
+export type AIToolDetailArg = "command" | "path";
 export interface AIToolPresentation {
-  icon: string;
-  titleKey: string;
-  detailArg?: string;
+  icon: AIToolIcon;
+  titleKey: AIToolTitleKey;
+  detailArg?: AIToolDetailArg;
 }
 export interface AIToolCall {
   id: string;
