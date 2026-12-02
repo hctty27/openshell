@@ -25,7 +25,6 @@ type aiToolSpecContext struct {
 	language          string
 	terminalMode      bool
 	terminalProgram   string
-	sshExecDescription string
 }
 
 type aiToolPolicyContext struct {
@@ -173,9 +172,6 @@ func newAIToolRegistry() *aiToolRegistry {
 }
 
 func aiSSHExecDescription(input aiToolSpecContext) string {
-	if input.sshExecDescription != "" {
-		return input.sshExecDescription
-	}
 	if !input.terminalMode {
 		return aiPromptText(input.language,
 			"Run a simple non-interactive command or a recognized project build/test workflow through an independent SSH channel. Use SFTP tools for ordinary project file reads and writes. Unknown commands and complex shell syntax remain approval-gated.",
