@@ -212,5 +212,20 @@
   "jumpReusePasswordDescription": "Only enable this if every jump host uses the same password and you trust them. Otherwise jump hosts authenticate with your SSH agent, and the target password is never sent to them.",
   "aiInsecureBaseUrl": "This address uses unencrypted HTTP. Your API key, prompts and terminal output sent to the AI would be readable on the network. Use https:// unless the service runs on this computer.",
   "advancedOptions": "Advanced options",
-  "aiTestConnectionSucceeded": "Connected to {{model}} in {{ms}} ms"
+  "aiTestConnectionSucceeded": "Connected to {{model}} in {{ms}} ms",
+  "mcpArgsInvalid": "Arguments must be a JSON array of strings.",
+  "mcpSaved": "MCP configuration saved",
+  "mcpTestWarning": "This will connect to the endpoint or execute the configured local program with your operating-system privileges. Only test trusted servers.",
+  "mcpTestSucceeded": "Connected in {{ms}} ms; allowlisted tools: {{tools}}",
+  "mcpSecurityNote": "Only configure trusted MCP servers. Local executables run with your user privileges, not in a sandbox. Every AI discovery and call requires approval. Stop active AI tasks before saving.",
+  "mcpAdd": "Add MCP server",
+  "mcpId": "Server ID",
+  "mcpTransport": "Transport",
+  "mcpEnabled": "Enabled",
+  "mcpCommand": "Absolute executable path",
+  "mcpArgs": "Arguments (JSON string array; no secrets)",
+  "mcpEnv": "Inherited environment variable names (one per line)",
+  "mcpTokenEnv": "Bearer token environment variable name",
+  "mcpTools": "Allowed tool names (one per line)",
+  "mcpRemove": "Remove server"
 }
