@@ -109,6 +109,17 @@ function toolState(call: AIToolCall, result?: AIMessage): ToolState {
 
 function toolTitle(call: AIToolCall): { label: string; detail: string } {
   const args = toolArgs(call);
+  const presentation = call.presentation;
+  if (presentation) {
+    const detail = presentation.detailArg ? stringArg(args[presentation.detailArg]) : "";
+    return {
+      label: presentation.titleKey ? t(`ai:${presentation.titleKey}`) : call.function.name,
+      detail: detail || (call.function.name === "sftp_list" ? "/" : ""),
+    };
+  }
+
+  // Conversations saved before tool presentation metadata was introduced
+  // retain their original rendering.
   const path = stringArg(args.path);
   switch (call.function.name) {
     case "ssh_exec":
@@ -121,6 +132,21 @@ function toolTitle(call: AIToolCall): { label: string; detail: string } {
       return { label: t("ai:writeFile"), detail: path || t("ai:unknownFilePath") };
     default:
       return { label: call.function.name, detail: "" };
+  }
+}
+
+function toolIcon(call: AIToolCall) {
+  switch (call.presentation?.icon) {
+    case "terminal": return Terminal;
+    case "folder-open": return FolderOpen;
+    case "file-pen-line": return FilePenLine;
+    case "file-text": return FileText;
+  }
+  switch (call.function.name) {
+    case "ssh_exec": return Terminal;
+    case "sftp_list": return FolderOpen;
+    case "sftp_write": return FilePenLine;
+    default: return FileText;
   }
 }
 
@@ -142,9 +168,7 @@ function AIToolCard({ step, execution, note, awaitingApproval }: {
     result?.status === "cancelled" ? t("ai:taskCancelled") :
     state === "success" ? t("ai:success") :
     state === "failed" ? (result?.exit_code !== undefined ? t("ai:failedWithExitCode", { code: result.exit_code }) : t("ai:failed")) : state === "running" ? t(awaitingApproval ? "ai:awaitingApproval" : "ai:inProgress") : t("ai:needsReview");
-  const Icon = call.function.name === "ssh_exec" ? Terminal :
-    call.function.name === "sftp_list" ? FolderOpen :
-      call.function.name === "sftp_write" ? FilePenLine : FileText;
+  const Icon = toolIcon(call);
   const StatusIcon = state === "success" ? CheckCircle2 :
     state === "failed" ? AlertCircle : Clock3;
   const id = `ai-tool-detail-${call.id}`;
