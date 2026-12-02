@@ -316,6 +316,11 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 		summary = call.Function.Name + ": " + args.Path
 	}
 	if definition.independentOnly && args.ProcessID != "" && definition.name != "process_start" { summary = definition.name + ": " + args.ProcessID }
+	if definition.name == "process_terminate" {
+		p, err := registry.processes.lookup(ref, args.ProcessID)
+		if err != nil { return aiToolFailed(err.Error()) }
+		summary += " (" + p.command + ")"
+	}
 	summary += workingDirectoryNote
 
 	program := ""
