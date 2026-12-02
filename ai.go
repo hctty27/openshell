@@ -328,18 +328,13 @@ func (a *App) runAI(ctx context.Context, cancel context.CancelFunc, taskID strin
 	}
 	system += strings.Join(targets, "\n")
 	system += aiPromptText(language, "\nReply in English by default unless the user explicitly requests another language. Keep answers concise and specific. Do not narrate routine tool actions. Summarize findings, errors, actions and next steps without duplicating raw logs already visible in the tool cards. Explicitly communicate uncertainty, risks and needed confirmations.", "\n默认使用简体中文回答，除非用户明确要求其他语言。回答应简洁、具体。调用工具前通常无需输出“我先检查”“正在执行”等无信息量的说明，直接调用工具。用户已经能通过执行卡片查看命令与原始输出，所以最终答复只概括关键发现、异常、是否处理成功和必要的下一步，不重复粘贴长日志或逐条复述全部命令。遇到失败、风险或重要不确定性必须明确说明，不得省略；不得因为简洁而省略必需的用户确认。")
-	toolDescription := aiPromptText(language, "Run a simple non-interactive command or a recognized project build/test workflow through an independent SSH channel. Use SFTP tools for ordinary project file reads and writes. Unknown commands and complex shell syntax remain approval-gated.", "在已授权 SSH 会话中通过独立 SSH channel 执行简单命令或已识别的项目构建/测试流程，不影响用户当前终端。普通项目文件读写请使用 SFTP 工具；未知命令和复杂 Shell 语法仍需审批。")
 	if terminalLease != nil && terminalLease.Program() == "shell" {
 		system += aiPromptText(language, "\nVisible-terminal mode: ssh_exec runs in the user's existing shell and preserves its directory and environment. Do not run interactive TUIs, password prompts, background output streams, long-running commands, or exit. The terminal is temporarily locked; never assume a command succeeded without a reliable result.", "\n当前是可见终端操作模式：所有 ssh_exec 命令会在用户已打开的同一 Shell 中执行并显示在终端，工作目录和 Shell 环境可持续保留。不要运行交互式 TUI、需要密码交互的命令、后台持续输出或长时间不结束的命令；不要调用 exit。终端会被临时独占，失败时不得猜测命令完成。")
-		toolDescription = aiPromptText(language, "Run a non-interactive command in the authorized visible SSH PTY, preserving the current working directory and shell environment. Never use vim, top or tail -f.", "在用户正在查看的已授权 SSH PTY 终端中执行一条非交互命令，保留当前目录和 Shell 环境。不要使用 vim、top、tail -f 等交互程序。")
 	}
 	if terminalLease != nil && terminalLease.Program() == "mysql" {
 		system += aiPromptText(language,
 			"\nCurrent terminal is an already authenticated MySQL client, NOT a shell. Call ssh_exec with exactly one SQL statement per call (SHOW, DESCRIBE, DESC, SELECT or EXPLAIN). Do not send shell commands, mysql login commands, exit, or any writes. The same MySQL session, default database and transaction are retained. Queries ending in ; or \\G are supported.",
 			"\n当前终端已登录 MySQL，而不是 Shell。通过 ssh_exec 每次只提交一条 SQL（SHOW、DESCRIBE、DESC、SELECT 或 EXPLAIN），禁止发送 Linux 命令、mysql 登录命令、exit 或写入语句。直接复用当前 MySQL 会话、数据库及事务；支持分号和 \\G 结尾。")
-		toolDescription = aiPromptText(language,
-			"Execute one read-only SQL query in the user's existing authenticated MySQL terminal. No new SSH or database login.",
-			"在用户已经登录的当前 MySQL 终端执行一条只读 SQL，不新建 SSH 或数据库连接。")
 	}
 	if terminalLease != nil {
 		switch terminalLease.Program() {
@@ -347,29 +342,19 @@ func (a *App) runAI(ctx context.Context, cancel context.CancelFunc, taskID strin
 			system += aiPromptText(language,
 				"\nThe visible terminal is already running redis-cli. ssh_exec executes ONE read-only redis-cli command in this authenticated client. Supported examples: PING, INFO, DBSIZE, SCAN, GET, HGETALL, LRANGE, ZRANGE, TTL. Do not run a Shell command, SELECT, CONFIG, KEYS, MONITOR, blocking operations or any writes.",
 				"\n当前终端已经进入 redis-cli。ssh_exec 只能在当前已登录的 Redis 客户端执行一条只读 Redis 命令，例如 PING、INFO、DBSIZE、SCAN、GET、HGETALL、LRANGE、ZRANGE、TTL。不要执行 Shell 命令、SELECT、CONFIG、KEYS、MONITOR、阻塞命令或写入命令。")
-			toolDescription = aiPromptText(language,
-				"Execute one approved read-only Redis command in the existing redis-cli PTY; no new connection.",
-				"在当前 redis-cli 交互终端执行一条允许的只读 Redis 命令，无需重新连接。")
 		case "psql":
 			system += aiPromptText(language,
 				"\nThe visible terminal is already running psql. Use ssh_exec for ONE read-only PostgreSQL SQL statement (SELECT, SHOW, EXPLAIN, TABLE or VALUES) or one allowed psql metadata command (\\d, \\dt, \\di, \\dn, \\dv, \\df, \\l, \\conninfo). Do not run shell commands or database writes. Only when the user explicitly asks to switch databases, allow \\c <database> or \\connect <database> with one simple database name; never provide connection options, hosts, users, ports or connection strings.",
 				"\n当前终端已经进入 PostgreSQL psql。ssh_exec 每次仅执行一条只读 SQL（SELECT、SHOW、EXPLAIN、TABLE、VALUES），或者一条允许的只读元命令（\\d、\\dt、\\di、\\dn、\\dv、\\df、\\l、\\conninfo）。不要执行 Shell 命令或修改数据库。只有用户明确要求切换数据库时，才允许执行 \\c <database> 或 \\connect <database>，且只能提供单个简单数据库名；禁止指定 host、port、user、URI 或连接串。")
-			toolDescription = aiPromptText(language,
-				"Execute one read-only SQL or metadata command, or an explicitly requested safe database switch, in the existing authenticated psql PTY.",
-				"在当前已登录的 psql 终端执行一条只读 SQL/元命令，或执行用户明确要求的安全数据库切换。")
 		case "python":
 			system += aiPromptText(language,
 				"\nThe visible terminal is an existing Python REPL. ssh_exec executes one Python snippet in its current globals; expressions are printed as in the interpreter. No new interpreter or SSH connection. Avoid input(), interactive prompts, exit(), quit(), blocking operations and untrusted code. In review mode, request approval before code with side effects or external calls.",
 				"\n当前终端已经进入 Python REPL。ssh_exec 在同一个解释器的全局环境中执行 Python 代码，表达式按交互模式展示结果；不启动新解释器、不创建新 SSH。避免 input()、人工交互、exit()、quit()、阻塞操作和不可信代码；审查模式下有副作用或外部调用的代码必须申请确认。")
-			toolDescription = aiPromptText(language,
-				"Execute one Python snippet inside the existing interactive Python interpreter.",
-				"在当前已打开的 Python 解释器中执行一段 Python 代码。")
 		}
 	}
 	toolRegistry := newAIToolRegistry()
 	toolSpecContext := aiToolSpecContext{
 		language: language, terminalMode: terminalLease != nil,
-		sshExecDescription: toolDescription,
 	}
 	if terminalLease != nil {
 		toolSpecContext.terminalProgram = terminalLease.Program()
