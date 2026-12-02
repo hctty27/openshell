@@ -12,6 +12,12 @@ import (
 )
 
 type aiToolArguments struct {
+	Query string `json:"query"`
+	StartLine int `json:"start_line"`
+	LineCount int `json:"line_count"`
+	OldText string `json:"old_text"`
+	NewText string `json:"new_text"`
+	ExpectedReplacements int `json:"expected_replacements"`
 	ProcessID string `json:"process_id"`
 	Offset int64 `json:"offset"`
 	WaitMS *int `json:"wait_ms"`
@@ -163,6 +169,7 @@ func newAIToolRegistry() *aiToolRegistry {
 	}
 
 	definitions = append(definitions, aiProcessDefinitions()...)
+	definitions = append(definitions, aiFileDefinitions()...)
 	registry := &aiToolRegistry{
 		processes: newAIProcessManager(),
 		ordered: definitions,
@@ -321,6 +328,8 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 		if err != nil { return aiToolFailed(err.Error()) }
 		summary += " (" + p.command + ")"
 	}
+	if definition.name == "sftp_search_content" || definition.name == "sftp_search_files" { summary = definition.name + ": " + args.Path + " (query: " + args.Query + ")" }
+	if definition.name == "sftp_edit" { summary = definition.name + ": " + args.Path + fmt.Sprintf(" (%d replacements)", args.ExpectedReplacements) }
 	summary += workingDirectoryNote
 
 	program := ""
