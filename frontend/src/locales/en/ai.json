@@ -120,5 +120,9 @@
   "createDirectory": "Create directory",
   "moveFile": "Move or rename file",
   "deleteFile": "Delete file or empty directory",
-  "changeFilePermissions": "Change file permissions"
+  "changeFilePermissions": "Change file permissions",
+  "readFileChunk": "Read large file range",
+  "uploadFile": "Upload selected file",
+  "downloadFile": "Download file",
+  "transferStatus": "Transfer status"
 }
