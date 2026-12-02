@@ -80,7 +80,7 @@ export default function AIMCPSettings({ onDirtyChange }: { onDirtyChange?(dirty:
     {items.map((d, i) => <fieldset key={i} disabled={locked} className="settings-ai-provider-form">
       <legend>{d.id || t("settings:mcpAdd")}</legend>
       <label>{t("settings:mcpId")}<input value={d.id} maxLength={64} onChange={e => update(i, { id: e.target.value })} /></label>
-      <label>{t("settings:mcpTransport")}<select value={d.transport || "http"} onChange={e => update(i, { transport: e.target.value as AIMCPServer["transport"] })}>
+      <label>{t("settings:mcpTransport")}<select value={d.transport || "http"} onChange={e => update(i, { transport: e.target.value as AIMCPServer["transport"], protocolVersion: e.target.value === "stdio" && d.protocolVersion === "2026-07-28" ? undefined : d.protocolVersion })}>
         <option value="http">Streamable HTTP</option><option value="stdio">stdio</option>
       </select></label>
       <label>Protocol<select value={d.protocolVersion || "2025-11-25"} onChange={e => update(i, { protocolVersion: e.target.value as AIMCPServer["protocolVersion"] })}>
