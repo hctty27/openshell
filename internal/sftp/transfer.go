@@ -35,6 +35,7 @@ type Task struct {
     Created int64 `json:"created"`
 }
 type job struct {
+    aiStrict bool
     task Task
     ctx context.Context
     cancel context.CancelFunc
@@ -69,6 +70,10 @@ func (m *Manager) Start(ref domain.ConnectionRef, direction, source, destination
 // StartBatch validates every request and reserves all destinations before
 // starting any worker. A failed batch creates no partial transfer tasks.
 func (m *Manager) StartBatch(ref domain.ConnectionRef, requests []TransferRequest) ([]Task, error) {
+    return m.startBatch(ref,requests,false)
+}
+
+func (m *Manager) startBatch(ref domain.ConnectionRef, requests []TransferRequest, aiStrict bool) ([]Task, error) {
     if len(requests) == 0 || len(requests) > 4000 {
         return nil, apperror.New("sftpInvalidBatchSize", nil)
     }
@@ -131,7 +136,7 @@ func (m *Manager) StartBatch(ref domain.ConnectionRef, requests []TransferReques
     for _, item := range ready {
         ctx, cancel := context.WithCancel(context.Background())
         j := &job{
-            task:item.task, ctx:ctx, cancel:cancel, slot:slot,
+            task:item.task, ctx:ctx, cancel:cancel, slot:slot, aiStrict:aiStrict,
             slotKey:slotKey, reservation:item.reservation,
         }
         m.tasks[item.task.ID] = j
@@ -328,6 +333,7 @@ func (m *Manager) transfer(j *job) error {
     }()
     defer close(done)
     defer c.Close()
+    if j.aiStrict { return m.aiTransfer(j,c) }
     var total int64
     if j.task.Direction=="upload" {
         total,err=sizeLocal(j.task.Source)

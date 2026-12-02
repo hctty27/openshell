@@ -77,6 +77,9 @@ func main() {
         SetTitle(service.dialogTitle("Select files for native ZMODEM upload", "选择多个原生 ZMODEM 上传文件")).
         PromptForMultipleSelection()
     }
+    service.pickAIUploadFile = func() (string, error) {
+      return desktop.Dialog.OpenFile().SetTitle(service.dialogTitle("Select one local file for AI upload", "选择 AI 上传的单个本地文件")).PromptForSingleSelection()
+    }
     service.pickDirectory = func() (string, error) {
       return desktop.Dialog.OpenFile().SetTitle(service.dialogTitle("Select local folder", "选择本地文件夹")).
         CanChooseDirectories(true).CanChooseFiles(false).PromptForSingleSelection()
