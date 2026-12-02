@@ -40,6 +40,7 @@ type aiProcessManager struct {
 
 type aiRemoteProcess struct {
 	id string
+	command string
 	ref domain.ConnectionRef
 	ctx context.Context
 	cancel context.CancelFunc
@@ -84,7 +85,7 @@ func (m *aiProcessManager) start(ctx context.Context, ref domain.ConnectionRef, 
 	if len(m.processes) >= aiProcessLimit { return nil, errors.New("AI task process limit reached") }
 	child, cancel := context.WithCancel(ctx)
 	p := &aiRemoteProcess{
-		id: "process_" + domain.NewID(), ref: ref, ctx: child, cancel: cancel,
+		id: "process_" + domain.NewID(), command: command, ref: ref, ctx: child, cancel: cancel,
 		started: time.Now(), state: "starting", changed: make(chan struct{}), done: make(chan struct{}),
 	}
 	m.processes[p.id] = p
