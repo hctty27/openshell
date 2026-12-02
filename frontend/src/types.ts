@@ -86,10 +86,17 @@ export interface AIProvider {
   hasKey: boolean;
   models: AIModel[];
 }
+export interface AIToolPresentation {
+  icon: string;
+  titleKey: string;
+  detailArg?: string;
+}
 export interface AIToolCall {
   id: string;
   type: string;
   function: { name: string; arguments: string };
+  /** Localized presentation metadata supplied by the backend registry. */
+  presentation?: AIToolPresentation;
 }
 export interface AIMessage {
   role: "user" | "assistant" | "tool" | "system";
