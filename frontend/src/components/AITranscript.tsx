@@ -112,9 +112,12 @@ function toolTitle(call: AIToolCall): { label: string; detail: string } {
   const presentation = call.presentation;
   if (presentation) {
     const detail = presentation.detailArg ? stringArg(args[presentation.detailArg]) : "";
+    const fallbackDetail = call.function.name === "sftp_list" ? "/" :
+      call.function.name === "ssh_exec" ? t("ai:invalidCommandArgs") :
+        presentation.detailArg === "path" ? t("ai:unknownFilePath") : "";
     return {
       label: presentation.titleKey ? t(`ai:${presentation.titleKey}`) : call.function.name,
-      detail: detail || (call.function.name === "sftp_list" ? "/" : ""),
+      detail: detail || fallbackDetail,
     };
   }
 
