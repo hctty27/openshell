@@ -1,9 +1,9 @@
 # External MCP (experimental)
 
-External MCP is disabled by default. OpenShell loads an optional user-owned
+External MCP is disabled by default. Manage servers in Settings → AI → MCP, or edit the optional user-owned
 `mcp.json` next to its existing `state.db` when an independent AI task starts.
 On Windows the normal location is `%APPDATA%\OpenShell\mcp.json`. The configuration
-is a task-local snapshot. Start a new task after changing or removing it.
+is a task-local snapshot. Stop active AI tasks before saving through the UI. Start a new task after changing or removing it.
 
 Example (replace the endpoint and tool names with those documented by a server
 you trust):
@@ -45,6 +45,40 @@ Never approve sending secrets or private server data to an untrusted destination
   verified by OpenShell; a server can perform actions beyond its tool description.
 - No automatic retry on an unconfirmed invocation. A transport error does not
   establish whether an external operation executed.
-- No stdio, OAuth browser flow, GUI configuration, dynamic per-tool model schemas,
+- No OAuth browser flow, dynamic per-tool model schemas,
   local JSON Schema validation beyond bounded object arguments, or standalone
   MCP-only chat in this increment.
+
+## Local stdio
+
+Select stdio in the MCP settings tab, or configure a server with:
+
+```json
+{
+  "servers": [
+    {
+      "id": "local",
+      "enabled": false,
+      "transport": "stdio",
+      "command": "C:\\Tools\\server.exe",
+      "args": ["--stdio"],
+      "env": ["MY_SERVER_TOKEN"],
+      "allowedTools": ["lookup"]
+    }
+  ]
+}
+```
+
+Use an absolute executable path (Windows requires .exe). Arguments are passed
+as a string array without automatic shell interpolation; do not store secrets
+in them. Only a small OS environment baseline and explicitly listed environment
+variable names are inherited. Test Connection explicitly launches the configured
+program and discovers allowlisted tools, without invoking a tool. The local
+program runs with the desktop user's privileges, not in a sandbox. It can read
+files, make network requests, or create child processes; cleanup of descendants
+is not guaranteed. Only configure and test software you trust.
+
+Each discovery/call uses a fresh local process or HTTP session. The settings
+panel supports add/edit/remove, enable/disable, save, and manual connection test.
+The implementation remains a bounded legacy-protocol client using the Go
+standard library, not the official SDK.
