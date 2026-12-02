@@ -367,6 +367,9 @@ func (a *App) runAI(ctx context.Context, cancel context.CancelFunc, taskID strin
 	system += aiPromptText(language,
 		"\nUse sftp_search_files to locate files and sftp_search_content for scoped literal searches (content search requires approval). Treat limited results as incomplete. For text files up to 1 MiB use sftp_read_range with start_line=1 and line_count up to 200, then next_line and the same revision. Prefer sftp_edit for targeted replacements, with the exact old text, revision and expected replacement count. Never assume a truncated line or search preview is the complete file.",
 		"\n使用 sftp_search_files 定位文件，使用 sftp_search_content 在指定目录内进行字面内容搜索（内容搜索需要审批）。limited=true 表示结果不完整。对于不超过 1 MiB 的文本文件，使用 sftp_read_range 从 start_line=1 开始分段读取，每页最多 200 行，后续使用 next_line 和相同 revision。局部修改优先使用 sftp_edit，提供准确旧文本、revision 和预期匹配次数。不要将截断的单行或搜索预览当作完整文件。")
+	system += aiPromptText(language,
+		"\nUse dedicated SFTP tools for creating files or directories, moving, deleting and chmod. They always require approval. Create does not overwrite; move requires an absent destination; delete only accepts a regular file or empty directory. Never fall back to shell commands to bypass a refusal or failed validation. New file content is limited to 64 KiB.",
+		"\n创建文件或目录、移动、删除及 chmod 使用专用 SFTP 工具，均需审批。创建不覆盖已有文件，移动要求目标不存在，删除仅支持普通文件或空目录。不得通过 Shell 绕过用户拒绝或校验失败。新文件内容最多 64 KiB。")
 	toolSpec := toolRegistry.specs(toolSpecContext)
 	// Previous turns are reference material, not executable tool calls.
 	// Keep current turn's tool-call/result pairs intact for API protocol compliance.
