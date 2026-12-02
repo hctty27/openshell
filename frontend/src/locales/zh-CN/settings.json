@@ -212,5 +212,20 @@
   "jumpReusePasswordDescription": "只有在所有跳板机密码相同并且你信任它们时才开启。否则跳板机使用 SSH Agent 认证，目标机的密码不会发送给跳板机。",
   "aiInsecureBaseUrl": "这个地址使用未加密的 HTTP。API Key、提问内容以及发给 AI 的终端输出都可能在网络上被看到。除非服务运行在本机，否则请使用 https://。",
   "advancedOptions": "高级选项",
-  "aiTestConnectionSucceeded": "已连通 {{model}}，耗时 {{ms}} ms"
+  "aiTestConnectionSucceeded": "已连通 {{model}}，耗时 {{ms}} ms",
+  "mcpArgsInvalid": "参数必须是 JSON 字符串数组。",
+  "mcpSaved": "MCP 配置已保存",
+  "mcpTestWarning": "测试会连接该地址或以当前系统用户权限启动本地程序。仅测试可信服务。",
+  "mcpTestSucceeded": "连接成功，耗时 {{ms}} 毫秒；白名单工具：{{tools}}",
+  "mcpSecurityNote": "仅配置可信 MCP 服务。本地程序以当前用户权限运行，不是沙箱。AI 发现和调用工具均需审批。保存前请停止正在运行的 AI 任务。",
+  "mcpAdd": "添加 MCP 服务",
+  "mcpId": "服务标识",
+  "mcpTransport": "传输方式",
+  "mcpEnabled": "启用",
+  "mcpCommand": "可执行文件绝对路径",
+  "mcpArgs": "启动参数（JSON 字符串数组，不填密钥）",
+  "mcpEnv": "继承的环境变量名称（每行一个）",
+  "mcpTokenEnv": "Bearer Token 环境变量名称",
+  "mcpTools": "允许的工具名称（每行一个）",
+  "mcpRemove": "移除服务"
 }

@@ -134,5 +134,8 @@
   "dockerStats": "Docker resource usage",
   "dockerInspect": "Container state",
   "dockerLogs": "Container logs",
-  "dockerContainerAction": "Container lifecycle action"
+  "dockerContainerAction": "Container lifecycle action",
+  "mcpServers": "Enabled MCP servers",
+  "mcpList": "Discover external MCP tools",
+  "mcpCall": "Call external MCP tool"
 }

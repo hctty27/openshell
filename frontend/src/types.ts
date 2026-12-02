@@ -87,8 +87,8 @@ export interface AIProvider {
   models: AIModel[];
 }
 export type AIToolIcon = "terminal" | "folder-open" | "file-pen-line" | "file-text";
-export type AIToolTitleKey = "terminalCommand" | "listDirectory" | "readFile" | "writeFile" | "processStart" | "processStatus" | "processOutput" | "processList" | "processTerminate" | "readFileRange" | "editFileBlock" | "searchFiles" | "searchFileContent" | "createFile" | "createDirectory" | "moveFile" | "deleteFile" | "changeFilePermissions" | "readFileChunk" | "uploadFile" | "downloadFile" | "transferStatus" | "systemOverview" | "systemDisk" | "systemProcesses" | "systemNetwork" | "dockerContainers" | "dockerImages" | "dockerStats" | "dockerInspect" | "dockerLogs" | "dockerContainerAction";
-export type AIToolDetailArg = "command" | "path" | "process_id" | "transfer_id" | "container_id";
+export type AIToolTitleKey = "terminalCommand" | "listDirectory" | "readFile" | "writeFile" | "processStart" | "processStatus" | "processOutput" | "processList" | "processTerminate" | "readFileRange" | "editFileBlock" | "searchFiles" | "searchFileContent" | "createFile" | "createDirectory" | "moveFile" | "deleteFile" | "changeFilePermissions" | "readFileChunk" | "uploadFile" | "downloadFile" | "transferStatus" | "systemOverview" | "systemDisk" | "systemProcesses" | "systemNetwork" | "dockerContainers" | "dockerImages" | "dockerStats" | "dockerInspect" | "dockerLogs" | "dockerContainerAction" | "mcpServers" | "mcpList" | "mcpCall";
+export type AIToolDetailArg = "command" | "path" | "process_id" | "transfer_id" | "container_id" | "server_id" | "tool_name";
 export interface AIToolPresentation {
   icon: AIToolIcon;
   titleKey: AIToolTitleKey;
@@ -271,4 +271,17 @@ export interface NativeZmodemReadiness {
   ready: boolean;
   code: string;
   message: string;
+}
+
+export interface AIMCPServer {
+  id: string;
+  enabled: boolean;
+  transport?: "http" | "stdio";
+  protocolVersion?: "2025-11-25" | "2025-06-18" | "2026-07-28";
+  url?: string;
+  tokenEnv?: string;
+  command?: string;
+  args?: string[];
+  env?: string[];
+  allowedTools: string[];
 }

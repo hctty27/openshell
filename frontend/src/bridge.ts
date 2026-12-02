@@ -20,6 +20,9 @@ type Backend = {
   DiagnosticsSnapshot(): Promise<import("./features/diagnostics/types").DiagnosticsSnapshot>;
   DiagnosticsExport(): Promise<string>;
   DiagnosticsRecordBatch(events: import("./features/diagnostics/types").DiagnosticEvent[]): Promise<void>;
+  AIMCPServers(): Promise<import("./types").AIMCPServer[]>;
+  AISaveMCPServers(items: import("./types").AIMCPServer[]): Promise<void>;
+  AITestMCPServer(server: import("./types").AIMCPServer): Promise<{tools: string[]; latencyMs: number}>;
   AIProviders(): Promise<import("./types").AIProvider[]>;
   AIRuntimeSettings(): Promise<import("./types").AIRuntimeSettings>;
   AISaveRuntimeSettings(settings: import("./types").AIRuntimeSettings): Promise<void>;

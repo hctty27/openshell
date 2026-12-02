@@ -12,6 +12,9 @@ import (
 )
 
 type aiToolArguments struct {
+	MCPServer string `json:"server_id"`
+	MCPTool string `json:"tool_name"`
+	MCPArguments json.RawMessage `json:"arguments"`
 	ContainerID string `json:"container_id"`
 	ContainerAction string `json:"action"`
 	LogLines int `json:"lines"`
@@ -56,6 +59,7 @@ type aiToolPolicyContext struct {
 }
 
 type aiToolExecutionContext struct {
+	registry *aiToolRegistry
 	transfers *aiTransfers
 	taskContext context.Context
 	processes *aiProcessManager
@@ -68,6 +72,7 @@ type aiToolExecutionContext struct {
 }
 
 type aiToolDefinition struct {
+	externalMCP bool
 	fixedCommand func(aiToolArguments)(string,error)
 	transferDirection string
 	mutationOperation string
@@ -85,6 +90,7 @@ type aiToolDefinition struct {
 // aiToolRegistry is the single backend catalog for model schemas, policy
 // selection, execution dispatch and persisted presentation metadata.
 type aiToolRegistry struct {
+	mcpServers map[string]aiMCPServer
 	transfers *aiTransfers
 	processes *aiProcessManager
 	ordered []aiToolDefinition
@@ -303,7 +309,7 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 		return aiToolFailed("invalid tool arguments: " + err.Error())
 	}
 	ref, ok := allowed[args.Target]
-	if !ok {
+	if !ok && !definition.externalMCP {
 		return aiToolFailed("The target is expired or not authorized. Use only the target aliases listed for this task; never reuse historical tab_id values.")
 	}
 
@@ -395,6 +401,12 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 		if err != nil { return aiToolFailed("Cannot verify transfer: "+err.Error()) }
 		summary = definition.name + ": " + args.Path + " (local path chosen by user; no overwrite)"
 	}
+	if definition.externalMCP {
+		var err error
+		summary,err = registry.prepareMCP(definition.name,&args)
+		if err != nil { return aiToolFailed(err.Error()) }
+		ref = domain.ConnectionRef{}
+	}
 	policy := definition.approval(aiToolPolicyContext{
 		mode:                          mode,
 		program:                       program,
@@ -438,7 +450,7 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 	defer cancel()
 
 	return definition.execute(a, execCtx, aiToolExecutionContext{
-		taskContext: ctx, processes: registry.processes, transfers: registry.transfers,
+		registry: registry, taskContext: ctx, processes: registry.processes, transfers: registry.transfers,
 		taskID: taskID, ref: ref, args: args, canonicalPath: canonicalPath,
 		program: program, terminalLease: terminalLease,
 	})
