@@ -11,6 +11,9 @@ const confirm = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../bridge", () => ({
   api: {
     AIProviders: vi.fn(async () => []),
+    AIMCPServers: vi.fn(async () => []),
+    AISaveMCPServers: vi.fn(async () => {}),
+    AITestMCPServer: vi.fn(async () => ({ tools: ["lookup"], latencyMs: 15 })),
     AISaveProvider: vi.fn(async (request: { provider: AIProvider }) => ({
       ...request.provider, id: "new-provider", hasKey: true,
     })),
@@ -124,4 +127,21 @@ test("tests a provider connection with the first model before saving", async () 
   vi.mocked(api.AITestProvider).mockRejectedValueOnce("HTTP 401");
   fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
   expect((await screen.findByRole("alert")).textContent).toContain("HTTP 401");
+});
+
+test("configures MCP from the AI settings tab and tests only after confirmation", async () => {
+  render(<AIProviderSettings />);
+  fireEvent.click(screen.getByRole("tab", { name: "MCP" }));
+  const add = await screen.findByRole("button", { name: "添加 MCP 服务" });
+  await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(add);
+  fireEvent.change(screen.getByLabelText("服务标识"), { target: { value: "demo" } });
+  fireEvent.change(screen.getByLabelText("URL"), { target: { value: "https://example.com/mcp" } });
+  fireEvent.change(screen.getByLabelText("允许的工具名称（每行一个）"), { target: { value: "lookup" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  await waitFor(() => expect(api.AISaveMCPServers).toHaveBeenCalledWith([expect.objectContaining({ id: "demo", enabled: false, allowedTools: ["lookup"] })]));
+  await screen.findByText("MCP 配置已保存");
+  fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
+  await waitFor(() => expect(api.AITestMCPServer).toHaveBeenCalledWith(expect.objectContaining({ id: "demo" })));
+  expect(confirm).toHaveBeenCalled();
 });
