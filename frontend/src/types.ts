@@ -277,6 +277,7 @@ export interface AIMCPServer {
   id: string;
   enabled: boolean;
   transport?: "http" | "stdio";
+  protocolVersion?: "2025-11-25" | "2025-06-18" | "2026-07-28";
   url?: string;
   tokenEnv?: string;
   command?: string;
