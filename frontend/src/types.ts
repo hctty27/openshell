@@ -86,10 +86,20 @@ export interface AIProvider {
   hasKey: boolean;
   models: AIModel[];
 }
+export type AIToolIcon = "terminal" | "folder-open" | "file-pen-line" | "file-text";
+export type AIToolTitleKey = "terminalCommand" | "listDirectory" | "readFile" | "writeFile";
+export type AIToolDetailArg = "command" | "path";
+export interface AIToolPresentation {
+  icon: AIToolIcon;
+  titleKey: AIToolTitleKey;
+  detailArg?: AIToolDetailArg;
+}
 export interface AIToolCall {
   id: string;
   type: string;
   function: { name: string; arguments: string };
+  /** Localized presentation metadata supplied by the backend registry. */
+  presentation?: AIToolPresentation;
 }
 export interface AIMessage {
   role: "user" | "assistant" | "tool" | "system";
