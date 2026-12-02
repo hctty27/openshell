@@ -12,6 +12,11 @@ import (
 )
 
 type aiToolArguments struct {
+	TransferID string `json:"transfer_id"`
+	ByteLength int `json:"length"`
+	Tail bool `json:"tail"`
+	ExpectedSize *int64 `json:"expected_size"`
+	ExpectedModified *int64 `json:"expected_modified"`
 	Destination string `json:"destination"`
 	Permissions string `json:"permissions"`
 	Query string `json:"query"`
@@ -48,6 +53,7 @@ type aiToolPolicyContext struct {
 }
 
 type aiToolExecutionContext struct {
+	transfers *aiTransfers
 	taskContext context.Context
 	processes *aiProcessManager
 	taskID        string
@@ -59,6 +65,7 @@ type aiToolExecutionContext struct {
 }
 
 type aiToolDefinition struct {
+	transferDirection string
 	mutationOperation string
 	independentOnly bool
 	name                         string
@@ -74,6 +81,7 @@ type aiToolDefinition struct {
 // aiToolRegistry is the single backend catalog for model schemas, policy
 // selection, execution dispatch and persisted presentation metadata.
 type aiToolRegistry struct {
+	transfers *aiTransfers
 	processes *aiProcessManager
 	ordered []aiToolDefinition
 	byName  map[string]aiToolDefinition
@@ -174,8 +182,10 @@ func newAIToolRegistry() *aiToolRegistry {
 	definitions = append(definitions, aiProcessDefinitions()...)
 	definitions = append(definitions, aiFileDefinitions()...)
 	definitions = append(definitions, aiMutationDefinitions()...)
+	definitions = append(definitions, aiTransferDefinitions()...)
 	registry := &aiToolRegistry{
 		processes: newAIProcessManager(),
+		transfers: &aiTransfers{},
 		ordered: definitions,
 		byName:  make(map[string]aiToolDefinition, len(definitions)),
 	}
@@ -368,6 +378,13 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 		if definition.mutationOperation == "chmod" { summary += " mode=" + args.Permissions }
 		if definition.mutationOperation == "create" { summary += fmt.Sprintf(" (%d bytes)",len(args.Content)) }
 	}
+	if definition.transferDirection != "" {
+		checkCtx, checkCancel := context.WithTimeout(ctx,45*time.Second)
+		err := a.aiValidateTransfer(checkCtx,ref,definition.transferDirection,args.Path)
+		checkCancel()
+		if err != nil { return aiToolFailed("Cannot verify transfer: "+err.Error()) }
+		summary = definition.name + ": " + args.Path + " (local path chosen by user; no overwrite)"
+	}
 	policy := definition.approval(aiToolPolicyContext{
 		mode:                          mode,
 		program:                       program,
@@ -411,7 +428,7 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 	defer cancel()
 
 	return definition.execute(a, execCtx, aiToolExecutionContext{
-		taskContext: ctx, processes: registry.processes,
+		taskContext: ctx, processes: registry.processes, transfers: registry.transfers,
 		taskID: taskID, ref: ref, args: args, canonicalPath: canonicalPath,
 		program: program, terminalLease: terminalLease,
 	})
