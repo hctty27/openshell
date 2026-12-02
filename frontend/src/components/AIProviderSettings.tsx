@@ -6,8 +6,9 @@ import type { AIModel, AIProvider } from "../types";
 import { notifyAIProvidersChanged } from "../features/ai/providerEvents";
 import { useDialogs } from "./DialogProvider";
 import AIBehaviorSettings from "./AIBehaviorSettings";
+import AIMCPSettings from "./AIMCPSettings";
 
-type AISection = "providers" | "context" | "execution";
+type AISection = "providers" | "context" | "execution" | "mcp";
 
 interface Props {
   onDirtyChange?(dirty: boolean): void;
@@ -209,6 +210,7 @@ export default function AIProviderSettings({ onDirtyChange }: Props) {
           ["providers", t("settings:aiProvidersTab")],
           ["context", t("settings:aiContextTab")],
           ["execution", t("settings:aiExecutionTab")],
+          ["mcp", "MCP"],
         ] as const).map(([value, label]) => (
           <button key={value} type="button" role="tab" aria-selected={section === value}
             className={section === value ? "active" : ""}
@@ -309,6 +311,8 @@ export default function AIProviderSettings({ onDirtyChange }: Props) {
             </div>
           </form>
         </div>
+      ) : section === "mcp" ? (
+        <AIMCPSettings onDirtyChange={setRuntimeDirty} />
       ) : (
         <AIBehaviorSettings key={section} section={section} onDirtyChange={setRuntimeDirty} />
       )}
