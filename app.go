@@ -20,6 +20,7 @@ import (
 )
 
 type App struct {
+	aiMCPConfigPath string
 	aiMu sync.Mutex
 	aiTasks map[string]*aiRunningTask
 	aiApprovals map[string]chan bool
@@ -137,7 +138,7 @@ func newApp(path string, secrets domain.SecretStore, emit sshclient.EmitFunc) (*
 	if emit == nil {
 		emit = func(string, any) {}
 	}
-	a := &App{ctx: context.Background(), store: db, secrets: secrets, closing: map[string]domain.ConnectionRef{}, emit: emit, transient: map[string]string{}, challenges: map[string]*sshclient.HostKeyError{}, tabRefs: map[string]domain.ConnectionRef{}, localTerminals: map[string]*localTerminalSession{}, localTerminalPending: map[string]string{}}
+	a := &App{aiMCPConfigPath: filepath.Join(filepath.Dir(path), "mcp.json"), ctx: context.Background(), store: db, secrets: secrets, closing: map[string]domain.ConnectionRef{}, emit: emit, transient: map[string]string{}, challenges: map[string]*sshclient.HostKeyError{}, tabRefs: map[string]domain.ConnectionRef{}, localTerminals: map[string]*localTerminalSession{}, localTerminalPending: map[string]string{}}
 	a.connectEpoch = map[string]uint64{}
 	a.ssh = sshclient.NewManager(db, func(name string, payload any) {
 		if name == "ssh:disconnected" {
