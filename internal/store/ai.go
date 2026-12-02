@@ -32,10 +32,17 @@ type AIFunction struct {
 	Arguments string `json:"arguments"`
 }
 
+type AIToolPresentation struct {
+	Icon      string `json:"icon"`
+	TitleKey  string `json:"titleKey"`
+	DetailArg string `json:"detailArg,omitempty"`
+}
+
 type AIToolCall struct {
-	ID string `json:"id"`
-	Type string `json:"type"`
-	Function AIFunction `json:"function"`
+	ID           string               `json:"id"`
+	Type         string               `json:"type"`
+	Function     AIFunction           `json:"function"`
+	Presentation *AIToolPresentation  `json:"presentation,omitempty"`
 }
 
 type AIMessage struct {
