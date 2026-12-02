@@ -34,8 +34,12 @@ func TestAIToolRegistryKeepsExistingToolContracts(t *testing.T) {
 		if name != wantNames[index] {
 			t.Fatalf("tool %d name = %q, want %q", index, name, wantNames[index])
 		}
-		if _, ok := registry.lookup(name); !ok {
+		definition, ok := registry.lookup(name)
+		if !ok {
 			t.Fatalf("tool %q is advertised but not registered for execution", name)
+		}
+		if definition.execute == nil || definition.approval == nil {
+			t.Fatalf("tool %q is missing its executor or approval policy", name)
 		}
 		if description, _ := function["description"].(string); strings.TrimSpace(description) == "" {
 			t.Fatalf("tool %q has an empty description", name)
@@ -73,11 +77,11 @@ func TestAIToolRegistryUsesContextualSSHDescription(t *testing.T) {
 	registry := newAIToolRegistry()
 	specs := registry.specs(aiToolSpecContext{
 		language: "en", terminalMode: true, terminalProgram: "redis",
-		sshExecDescription: "execute one command in this existing Redis terminal",
 	})
 	function := specs[0]["function"].(map[string]any)
-	if got := function["description"]; got != "execute one command in this existing Redis terminal" {
-		t.Fatalf("SSH tool description = %v", got)
+	description, _ := function["description"].(string)
+	if !strings.Contains(description, "redis-cli") {
+		t.Fatalf("SSH tool description did not reflect the active Redis terminal: %q", description)
 	}
 }
 
