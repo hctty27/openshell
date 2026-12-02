@@ -120,5 +120,9 @@
   "createDirectory": "创建目录",
   "moveFile": "移动或重命名文件",
   "deleteFile": "删除文件或空目录",
-  "changeFilePermissions": "修改文件权限"
+  "changeFilePermissions": "修改文件权限",
+  "readFileChunk": "读取大文件片段",
+  "uploadFile": "上传选定文件",
+  "downloadFile": "下载文件",
+  "transferStatus": "传输状态"
 }
