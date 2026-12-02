@@ -92,7 +92,8 @@ func(p *aiMCPStdio) close(){
 		<-done
 	}
 }
-func aiMCPConnect(ctx context.Context,s aiMCPServer)(*aiMCPHTTP,error){
-	if s.Transport=="stdio"{return aiMCPNewStdio(ctx,s)}
-	return aiMCPNewHTTP(s)
+func aiMCPConnect(ctx context.Context,s aiMCPServer)(aiMCPConnection,error){
+	if err:=ctx.Err();err!=nil{return nil,err}
+	if err:=aiMCPValidateServer(s);err!=nil{return nil,err}
+	return &aiMCPSDK{server:s},nil
 }
