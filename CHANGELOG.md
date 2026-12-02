@@ -2,6 +2,11 @@
 
 ## 未发布
 
+## 1.0.45 — 2026-12-02
+
+- perf(ssh): speed up continuous terminal output (#335)
+- perf(sftp): improve directory browsing and large selections (#334)
+
 ## 1.0.44 — 2026-12-01
 
 - fix(sftp): hide horizontal scrollbar in editor tab strip
