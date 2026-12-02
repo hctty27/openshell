@@ -124,5 +124,15 @@
   "readFileChunk": "Read large file range",
   "uploadFile": "Upload selected file",
   "downloadFile": "Download file",
-  "transferStatus": "Transfer status"
+  "transferStatus": "Transfer status",
+  "systemOverview": "System overview",
+  "systemDisk": "Disk capacity",
+  "systemProcesses": "System processes",
+  "systemNetwork": "Listening ports",
+  "dockerContainers": "Docker containers",
+  "dockerImages": "Docker images",
+  "dockerStats": "Docker resource usage",
+  "dockerInspect": "Container state",
+  "dockerLogs": "Container logs",
+  "dockerContainerAction": "Container lifecycle action"
 }
