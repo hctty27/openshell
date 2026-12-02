@@ -111,5 +111,9 @@
   "processStatus": "Process status",
   "processOutput": "Read process output",
   "processList": "List task processes",
-  "processTerminate": "Terminate process"
+  "processTerminate": "Terminate process",
+  "readFileRange": "Read file range",
+  "editFileBlock": "Edit file block",
+  "searchFiles": "Search file names",
+  "searchFileContent": "Search file content"
 }
