@@ -690,8 +690,8 @@ func aiConversationScope(c store.AIConversation) (string, string) {
 	return "global", ""
 }
 
-// aiWireMessage is the OpenAI-compatible message shape. UI-only fields such as
-// the structured tool status are never sent to the provider.
+// aiWireMessage is the OpenAI-compatible message shape. UI-only tool status
+// and presentation metadata are never sent to the provider.
 type aiWireToolCall struct {
 	ID string `json:"id"`
 	Type string `json:"type"`
