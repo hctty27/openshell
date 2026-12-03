@@ -193,11 +193,11 @@ test("groups routine completed calls without hiding errors or warnings", () => {
   render(<AITranscript messages={messages} taskActive={false} />);
   const group = screen.getByRole("button", { name: "已完成 5 次工具调用" });
   expect(group.getAttribute("aria-expanded")).toBe("false");
-  expect(screen.queryByText("inspect-0")).toBeNull();
+  expect(screen.queryByText("/tmp/inspect-0")).toBeNull();
   expect(screen.getByText("注意：检查配置风险。")).toBeTruthy();
   expect(screen.getByText("original error")).toBeTruthy();
   fireEvent.click(group);
-  expect(screen.getByText("inspect-0")).toBeTruthy();
+  expect(screen.getByText("/tmp/inspect-0")).toBeTruthy();
   const command = screen.getAllByRole("button", { name: /查看目录/ }).find(button => button.textContent?.includes("/tmp/inspect-0"))!;
   fireEvent.click(command);
   expect(screen.getByText("output-0")).toBeTruthy();
@@ -274,6 +274,6 @@ test("never hides arbitrary shell commands or mutating tools inside routine grou
   }
   render(<AITranscript messages={messages} taskActive={false} />);
   expect(screen.queryByRole("button", { name: /已完成 .*次工具调用/ })).toBeNull();
-  expect(screen.getAllByRole("button", { name: /删除文件/ })).toHaveLength(5);
+  expect(screen.getAllByRole("button", { name: /sftp_delete/ })).toHaveLength(5);
   expect(screen.getAllByRole("button", { name: /终端命令/ })).toHaveLength(5);
 });
