@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 
 	files "github.com/hctty27/openshell/internal/sftp"
 	"github.com/hctty27/openshell/internal/store"
@@ -34,7 +35,11 @@ func aiMutationDefinitions() []aiToolDefinition {
 			presentation:store.AIToolPresentation{Icon:icon,TitleKey:title,DetailArg:"path"},
 			approval:aiMutationApproval,
 			execute:func(a *App,ctx context.Context,in aiToolExecutionContext)aiToolResult{
-				if err:=a.sftp.AIMutate(ctx,in.ref,aiMutationRequest(operation,in.args));err!=nil{return aiToolFailed("SFTP operation not confirmed: "+err.Error())}
+				if err:=a.sftp.AIMutate(ctx,in.ref,aiMutationRequest(operation,in.args));err!=nil{
+					var uncertain *files.AIMutationUnconfirmedError
+					if errors.As(err,&uncertain){return aiToolResult{Status:"unknown",Output:"SFTP operation not confirmed; inspect the remote state before another action: "+aiReadableError(err.Error())}}
+					return aiToolFailed(err.Error())
+				}
 				return aiProcessResult(map[string]any{"operation":operation,"path":in.args.Path,"destination":in.args.Destination})
 			},
 		}
