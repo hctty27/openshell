@@ -427,7 +427,10 @@ func (a *App) runAI(ctx context.Context, cancel context.CancelFunc, taskID strin
 		a.emit("ai:context", map[string]any{"conversationId":c.ID, "status":"running", "context":c.Context})
 		msg, promptTokens, err := a.requestStoredAICompletion(ctx, provider, c.ModelID, chatMessages, toolSpec,
 			func(delta string) { a.emit("ai:delta", map[string]any{"taskId":taskID,"conversationId":c.ID,"text":delta}) })
-		if err != nil { end("failed", err.Error()); return }
+		if err != nil {
+			if ctx.Err()!=nil { end("cancelled",ctx.Err().Error()) } else { end("failed",err.Error()) }
+			return
+		}
 		if promptTokens > 0 { c.Context.LastPromptTokens = promptTokens }
 		if len(msg.ToolCalls)==0 && guard.retryPrematureFinal(toolRegistry.processes.hasActive() || (a.sftp != nil && toolRegistry.transfers.active(a.sftp)), settings.MaxSteps-step-1) {
 			// Do not persist a premature final answer or leave its streamed
@@ -570,7 +573,7 @@ func (a *App) executeAICommand(ctx context.Context, ref domain.ConnectionRef, co
 	writer:=&aiLimitedWriter{}
 	session.Stdout=writer
 	session.Stderr=writer
-	if err:=session.Start(command);err!=nil{return aiToolFailed("failed to start command: "+err.Error())}
+	if err:=session.Start(command);err!=nil{return aiToolResult{Status:"unknown",Output:"SSH command start was not confirmed; inspect the remote state before retrying: "+aiReadableError(err.Error())}}
 	done:=make(chan error,1)
 	go func(){done<-session.Wait()}()
 	select{
