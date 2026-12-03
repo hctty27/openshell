@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"strings"
 	"encoding/json"
 
 	"github.com/hctty27/openshell/internal/store"
@@ -14,6 +15,8 @@ const aiPrematureFinalLimit = 2
 // not a semantic shell equivalence checker or a replacement for tool policy.
 type aiTaskGuard struct {
 	blocked map[[32]byte]string
+	processStarts map[string][32]byte
+	transferStarts map[string][32]byte
 	prematureFinals int
 }
 
@@ -35,12 +38,58 @@ func(g *aiTaskGuard) prior(call store.AIToolCall)(aiToolResult,bool){
 	return aiToolResult{Status:status,Output:"This action was rejected or its outcome was unconfirmed earlier in this task. Do not replay it. Inspect the current state or ask the user in a new task."},true
 }
 
-func(g *aiTaskGuard) record(call store.AIToolCall,result aiToolResult){
-	if result.Status!="rejected"&&result.Status!="unknown"{return}
-	key,ok:=aiActionFingerprint(call)
-	if !ok{return}
+func aiResultHandle(output,key string) string {
+	var value map[string]json.RawMessage
+	if json.Unmarshal([]byte(output),&value)!=nil{return ""}
+	var raw json.RawMessage
+	if json.Unmarshal(value[key],&raw)!=nil{return ""}
+	var id string
+	if json.Unmarshal(raw,&id)!=nil{return ""}
+	return strings.TrimSpace(id)
+}
+
+func(g *aiTaskGuard) block(key [32]byte,status string){
 	if g.blocked==nil{g.blocked=make(map[[32]byte]string)}
-	g.blocked[key]=result.Status
+	g.blocked[key]=status
+}
+
+func(g *aiTaskGuard) record(call store.AIToolCall,result aiToolResult){
+	key,valid:=aiActionFingerprint(call)
+	switch call.Function.Name {
+	case "process_start":
+		if result.Status=="success" {
+			if id:=aiResultHandle(result.Output,"process_id");id!="" {
+				if valid {
+					if g.processStarts==nil{g.processStarts=make(map[string][32]byte)}
+					g.processStarts[id]=key
+				}
+			}
+		}
+	case "sftp_upload","sftp_download":
+		if result.Status=="success" {
+			if id:=aiResultHandle(result.Output,"transfer_id");id!="" {
+				if valid {
+					if g.transferStarts==nil{g.transferStarts=make(map[string][32]byte)}
+					g.transferStarts[id]=key
+				}
+			}
+		}
+	}
+	if result.Status!="rejected"&&result.Status!="unknown"&&result.Status!="cancelled"{return}
+	if valid { g.block(key,result.Status) }
+	// A later status/output call can reveal that an earlier asynchronous
+	// operation ended without a trustworthy result. Block replay of the
+	// original start request, not just the harmless polling request.
+	switch call.Function.Name {
+	case "process_status","process_output","process_terminate":
+		if id:=aiResultHandle(result.Output,"process_id");id!="" {
+			if start,ok:=g.processStarts[id];ok { g.block(start,result.Status) }
+		}
+	case "transfer_status":
+		if id:=aiResultHandle(result.Output,"transfer_id");id!="" {
+			if start,ok:=g.transferStarts[id];ok { g.block(start,result.Status) }
+		}
+	}
 }
 
 // Remaining calls from the same model response may depend on a rejected
