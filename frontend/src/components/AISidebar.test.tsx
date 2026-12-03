@@ -12,6 +12,7 @@ vi.mock("../bridge", () => ({
     AIProviders: vi.fn(async () => []),
     AIConversations: vi.fn(async () => []),
     AIStart: vi.fn(async () => ({ taskId: "task-1", conversationId: "conversation-1" })),
+    AIApprove: vi.fn(async (_approvalID: string, _approved: boolean) => {}),
     AIContext: vi.fn(async () => ({ window: 262144, estimatedTokens: 131072, lastPromptTokens: 128000, compactionCount: 1, isEstimate: true })),
     AICompactConversation: vi.fn(async () => oldConversation()),
   },
@@ -509,4 +510,29 @@ test("terminal AI arrow history only recalls that terminal session", async () =>
   expect(input.value).toBe("当前终端提示");
   fireEvent.keyDown(input, { key: "ArrowDown" });
   expect(input.value).toBe("");
+});
+
+test("approval buttons prevent duplicate submissions and retain the request on error", async () => {
+  await renderRunningAI();
+  await waitFor(() => expect(screen.getByRole("button", { name: "停止任务" })).toBeTruthy());
+  vi.mocked(api.AIApprove).mockClear();
+  let rejectRequest!: (reason: Error) => void;
+  vi.mocked(api.AIApprove).mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectRequest = reject; }));
+  act(() => events.get("ai:approval")?.({
+    taskId: "task-1", approvalId: "approval-1", command: "docker restart demo",
+    reason: "restart requested", policy: "dangerous", tabId: "tab-1",
+  }));
+  const approve = screen.getByRole("button", {name: "允许执行"}) as HTMLButtonElement;
+  const deny = screen.getByRole("button", {name: "拒绝"}) as HTMLButtonElement;
+  fireEvent.click(approve);
+  expect(approve.disabled).toBe(true);
+  expect(deny.disabled).toBe(true);
+  fireEvent.click(deny);
+  expect(api.AIApprove).toHaveBeenCalledTimes(1);
+  await act(async () => rejectRequest(new Error("bridge unavailable")));
+  expect(screen.getByText(/bridge unavailable/)).toBeTruthy();
+  expect(screen.getByText("docker restart demo")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", {name: "拒绝"}));
+  await waitFor(() => expect(screen.queryByText("docker restart demo")).toBeNull());
+  expect(api.AIApprove).toHaveBeenLastCalledWith("approval-1", false);
 });
