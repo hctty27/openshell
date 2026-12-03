@@ -130,6 +130,13 @@ function snapshotLabel(snapshot: JobSnapshot): string {
   }) + (snapshot.exitCode !== undefined ? ` · ${t("ai:jobExitCode", { code: snapshot.exitCode })}` : "");
 }
 
+const routineReadTools = new Set([
+  "sftp_list", "sftp_read", "sftp_read_range", "sftp_read_chunk",
+  "sftp_search_files", "sftp_search_content", "process_status", "process_output",
+  "transfer_status", "system_overview", "system_disk", "system_processes",
+  "system_network", "docker_containers", "docker_images", "docker_stats", "docker_inspect",
+]);
+
 function importantToolNote(note: string): boolean {
   return /警告|风险|注意|失败|异常|不可逆|丢失|谨慎|请确认|无法|已停止|warning|risk|caution|failed|error|irreversible|lost|confirm|unable|stopped/i.test(note);
 }
@@ -165,7 +172,7 @@ function groupRoutineCalls(entries: TranscriptEntry[]): DisplayEntry[] {
   for (const entry of entries) {
     const routine = entry.kind === "tools" && !importantToolNote(entry.note) && entry.steps.every(step => {
       const snapshot = jobSnapshot(step);
-      return !!step.result && toolState(step.call, step.result) === "success" && !latest.has(step) &&
+      return routineReadTools.has(step.call.function.name) && !!step.result && toolState(step.call, step.result) === "success" && !latest.has(step) &&
         (!snapshot || !["failed", "cancelled", "unknown"].includes(snapshot.state));
     });
     if (routine && entry.kind === "tools") run.push(entry);
@@ -282,6 +289,7 @@ function AIToolCard({ step, execution, note, awaitingApproval, pendingState = "r
   const state: ToolState = !result ? pendingState :
     snapshot?.state === "failed" ? "failed" :
     snapshot?.state === "unknown" ? "unknown" :
+    snapshot?.state === "cancelled" ? "interrupted" :
     toolState(call, result);
   const showError = (state === "failed" && result?.status !== "cancelled") || state === "unknown" || state === "interrupted";
   const [expanded, setExpanded] = useState(showError);
