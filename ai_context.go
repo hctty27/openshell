@@ -108,6 +108,7 @@ func aiPreparedMessages(c store.AIConversation, system string, historyEnd int, c
 			live[i].Content = truncateAIOutput(live[i].Content, 2048)
 		}
 	}
+	for i := range live { if live[i].Role=="tool" { live[i].Content=aiModelToolResult(live[i]) } }
 	return append(result, live...)
 }
 
