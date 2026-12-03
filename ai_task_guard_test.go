@@ -59,3 +59,31 @@ func TestAIFixedInspectionDoesNotPromptForHallucinatedConfirmation(t *testing.T)
 		}
 	}
 }
+
+func TestAITaskGuardBlocksAsyncStartAfterUnconfirmedStatus(t *testing.T) {
+	makeCall := func(name, args string) store.AIToolCall {
+		return store.AIToolCall{Function: store.AIFunction{Name: name, Arguments: args}}
+	}
+	t.Run("process", func(t *testing.T) {
+		g := &aiTaskGuard{}
+		start := makeCall("process_start", `{"target":"s1","command":"docker compose up -d","reason":"deploy"}`)
+		g.record(start, aiToolResult{Status:"success", Output:`{"process_id":"p1","state":"starting"}`})
+		status := makeCall("process_status", `{"target":"s1","process_id":"p1","wait_ms":30000}`)
+		g.record(status, aiToolResult{Status:"unknown", Output:`{"process_id":"p1","state":"unknown"}`})
+		replay := makeCall("process_start", `{"target":"s1","command":"docker compose up -d","reason":"try again","needs_confirmation":false}`)
+		if got, ok := g.prior(replay); !ok || got.Status != "unknown" {
+			t.Fatalf("unconfirmed process start replay allowed: %#v", got)
+		}
+	})
+	t.Run("transfer", func(t *testing.T) {
+		g := &aiTaskGuard{}
+		start := makeCall("sftp_upload", `{"target":"s1","path":"/srv/app.jar","reason":"upload"}`)
+		g.record(start, aiToolResult{Status:"success", Output:`{"transfer_id":"t1","state":"queued"}`})
+		status := makeCall("transfer_status", `{"target":"s1","transfer_id":"t1","wait_ms":30000}`)
+		g.record(status, aiToolResult{Status:"unknown", Output:`{"transfer_id":"t1","state":"failed"}`})
+		replay := makeCall("sftp_upload", `{"target":"s1","path":"/srv/app.jar","reason":"retry"}`)
+		if got, ok := g.prior(replay); !ok || got.Status != "unknown" {
+			t.Fatalf("partial transfer replay allowed: %#v", got)
+		}
+	})
+}
