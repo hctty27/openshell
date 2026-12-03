@@ -110,9 +110,23 @@ function jobSnapshot(step: ToolStep): JobSnapshot | undefined {
   } catch { return; }
 }
 
+function jobStateLabel(state: string): string {
+  switch (state) {
+    case "starting": return t("ai:jobState_starting");
+    case "running": return t("ai:jobState_running");
+    case "stopping": return t("ai:jobState_stopping");
+    case "succeeded": return t("ai:jobState_succeeded");
+    case "completed": return t("ai:jobState_completed");
+    case "failed": return t("ai:jobState_failed");
+    case "cancelled": return t("ai:jobState_cancelled");
+    case "queued": return t("ai:jobState_queued");
+    default: return t("ai:jobState_unknown");
+  }
+}
+
 function snapshotLabel(snapshot: JobSnapshot): string {
   return t(snapshot.kind === "process" ? "ai:processSnapshot" : "ai:transferSnapshot", {
-    state: t(`ai:jobState_${snapshot.state}`),
+    state: jobStateLabel(snapshot.state),
   }) + (snapshot.exitCode !== undefined ? ` · ${t("ai:jobExitCode", { code: snapshot.exitCode })}` : "");
 }
 
