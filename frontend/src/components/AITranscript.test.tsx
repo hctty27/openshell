@@ -183,7 +183,7 @@ test("a tool call paused for approval says so instead of running", () => {
 test("groups routine completed calls without hiding errors or warnings", () => {
   const messages: AIMessage[] = [{ role: "user", content: "inspect" }];
   for (let i = 0; i < 5; i++) {
-    messages.push({ role: "assistant", content: "", tool_calls: tool("routine-" + i, "ssh_exec", { target: "s1", command: "inspect-" + i }) });
+    messages.push({ role: "assistant", content: "", tool_calls: tool("routine-" + i, "sftp_read", { target: "s1", path: "/tmp/inspect-" + i }) });
     messages.push({ role: "tool", tool_call_id: "routine-" + i, status: "success", content: "output-" + i });
   }
   messages.push({ role: "assistant", content: "注意：检查配置风险。", tool_calls: tool("warn", "ssh_exec", { command: "check-config" }) });
@@ -198,7 +198,7 @@ test("groups routine completed calls without hiding errors or warnings", () => {
   expect(screen.getByText("original error")).toBeTruthy();
   fireEvent.click(group);
   expect(screen.getByText("inspect-0")).toBeTruthy();
-  const command = screen.getAllByRole("button", { name: /终端命令/ }).find(button => button.textContent?.includes("inspect-0"))!;
+  const command = screen.getAllByRole("button", { name: /读取文件/ }).find(button => button.textContent?.includes("/tmp/inspect-0"))!;
   fireEvent.click(command);
   expect(screen.getByText("output-0")).toBeTruthy();
 });
@@ -260,4 +260,20 @@ test("keeps historical pending calls separate from a new turn with reused IDs", 
   expect(screen.queryByText("执行中")).toBeNull();
   expect(screen.queryByText("等待执行")).toBeNull();
   expect(screen.getAllByText("结果未记录")).toHaveLength(3);
+});
+
+test("never hides arbitrary shell commands or mutating tools inside routine groups", () => {
+  const messages: AIMessage[] = [{ role: "user", content: "apply changes" }];
+  for (let i = 0; i < 5; i++) {
+    messages.push({ role: "assistant", content: "", tool_calls: tool("delete-" + i, "sftp_delete", { path: "/tmp/file-" + i }) });
+    messages.push({ role: "tool", tool_call_id: "delete-" + i, status: "success", content: "deleted" });
+  }
+  for (let i = 0; i < 5; i++) {
+    messages.push({ role: "assistant", content: "", tool_calls: tool("shell-" + i, "ssh_exec", { command: "custom-command-" + i }) });
+    messages.push({ role: "tool", tool_call_id: "shell-" + i, status: "success", content: "command finished" });
+  }
+  render(<AITranscript messages={messages} taskActive={false} />);
+  expect(screen.queryByRole("button", { name: /已完成 .*次工具调用/ })).toBeNull();
+  expect(screen.getAllByRole("button", { name: /删除文件/ })).toHaveLength(5);
+  expect(screen.getAllByRole("button", { name: /终端命令/ })).toHaveLength(5);
 });
