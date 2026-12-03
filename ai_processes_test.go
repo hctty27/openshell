@@ -93,3 +93,13 @@ func TestAIProcessStartUsesExistingCommandApproval(t *testing.T) {
 	stop,_:=r.lookup("process_terminate")
 	if !stop.approval(aiToolPolicyContext{mode:"auto"}).Required{t.Fatal("termination bypassed approval")}
 }
+
+func TestAIProcessSnapshotResultPreservesUncertainStates(t *testing.T) {
+	for _, tc := range []struct{state, want string}{
+		{"starting","success"}, {"running","success"}, {"succeeded","success"},
+		{"failed","failed"}, {"cancelled","cancelled"}, {"unknown","unknown"},
+	} {
+		result := aiProcessSnapshotResult(aiProcessSnapshot{ID:"process_1", State:tc.state})
+		if result.Status != tc.want { t.Fatalf("%s => %s, want %s", tc.state, result.Status, tc.want) }
+	}
+}
