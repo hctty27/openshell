@@ -77,6 +77,13 @@ func aiContextState(c store.AIConversation, provider store.AIProvider, modelID s
 }
 
 func aiPreparedMessages(c store.AIConversation, system string, historyEnd int, compactTools bool) []store.AIMessage {
+	olderLimit:=aiOlderToolBytes
+	if compactTools{olderLimit=768}
+	return aiPreparedMessagesWithLimits(c,system,historyEnd,compactTools,olderLimit,0)
+}
+
+func aiPreparedMessagesWithLimits(c store.AIConversation, system string, historyEnd int, compactTools bool, olderLimit,recentLimit int) []store.AIMessage {
+	if historyEnd < 0 { historyEnd = 0 }
 	if historyEnd > len(c.Messages) {
 		historyEnd = len(c.Messages)
 	}
@@ -103,12 +110,7 @@ func aiPreparedMessages(c store.AIConversation, system string, historyEnd int, c
 	// Keep live tool-call/result pairs intact. Older results within this task can
 	// be shortened without modifying the stored conversation or their call IDs.
 	live := append([]store.AIMessage(nil), c.Messages[historyEnd:]...)
-	for i := 0; i+3 < len(live); i++ {
-		if live[i].Role == "tool" {
-			live[i].Content = truncateAIOutput(live[i].Content, 2048)
-		}
-	}
-	for i := range live { if live[i].Role=="tool" { live[i].Content=aiModelToolResult(live[i]) } }
+	aiCompactLiveTools(live,olderLimit,recentLimit)
 	return append(result, live...)
 }
 
