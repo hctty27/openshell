@@ -384,6 +384,7 @@ func (a *App) runAI(ctx context.Context, cancel context.CancelFunc, taskID strin
 	historyEnd := len(c.Messages) - 1
 	if historyEnd < 0 { historyEnd = 0 }
 	end("running", "")
+	guard := &aiTaskGuard{}
 	for step:=0; step<settings.MaxSteps; step++ {
 		if err := ctx.Err(); err != nil { end("cancelled", err.Error()); return }
 		chatMessages := aiPreparedMessages(c, system, historyEnd, false)
@@ -417,6 +418,13 @@ func (a *App) runAI(ctx context.Context, cancel context.CancelFunc, taskID strin
 			func(delta string) { a.emit("ai:delta", map[string]any{"taskId":taskID,"conversationId":c.ID,"text":delta}) })
 		if err != nil { end("failed", err.Error()); return }
 		if promptTokens > 0 { c.Context.LastPromptTokens = promptTokens }
+		if len(msg.ToolCalls)==0 && guard.retryPrematureFinal(toolRegistry.processes.hasActive() || (a.sftp != nil && toolRegistry.transfers.active(a.sftp)), settings.MaxSteps-step-1) {
+			// Do not persist a premature final answer or leave its streamed
+			// text visible. The next request sees the same live tool history.
+			a.emit("ai:conversation", c)
+			system += aiPromptText(language, "\nRuntime correction: your previous answer was premature. An SSH process or transfer remains active. Query its status/output using the existing handle; do not restart it. Finish only after verifying completion.", "\n运行时纠正：上一答复过早，仍有 SSH 进程或文件传输未结束。使用已有标识查询状态和输出，不要重新启动。确认结束后再回答。")
+			continue
+		}
 		for i := range msg.ToolCalls {
 			msg.ToolCalls[i].Presentation = toolRegistry.presentation(msg.ToolCalls[i].Function.Name)
 		}
@@ -429,8 +437,18 @@ func (a *App) runAI(ctx context.Context, cancel context.CancelFunc, taskID strin
 			} else { end("completed","") }
 			return
 		}
+		skipBatch := false
 		for _, call := range msg.ToolCalls {
-			result := a.executeAIToolWithRegistry(toolRegistry, ctx, taskID, call, allowed, c.Mode, terminalLease)
+			var result aiToolResult
+			if skipBatch {
+				result = aiSkippedBatchResult()
+			} else if previous,blocked := guard.prior(call); blocked {
+				result = previous
+			} else {
+				result = a.executeAIToolWithRegistry(toolRegistry, ctx, taskID, call, allowed, c.Mode, terminalLease)
+				guard.record(call,result)
+			}
+			skipBatch = skipBatch || aiBatchMustStop(result.Status)
 			c.Messages = append(c.Messages, store.AIMessage{Role:"tool", ToolCallID:call.ID, Content:result.Output, Status:result.Status, ExitCode:result.ExitCode})
 			if err := a.store.SaveAIConversation(context.Background(), c); err != nil { end("failed",err.Error()); return }
 			a.emit("ai:conversation",c)
@@ -553,7 +571,7 @@ func (a *App) executeAICommand(ctx context.Context, ref domain.ConnectionRef, co
 			code:=exitErr.ExitStatus()
 			return aiToolResult{Output:fmt.Sprintf("%s\nexit status: %d",out,code), Status:"failed", ExitCode:&code}
 		}
-		return aiToolFailed(out+"\ncommand ended without an exit status: "+err.Error())
+		return aiToolResult{Output:out+"\ncommand ended without an exit status: "+err.Error(),Status:"unknown"}
 	case <-ctx.Done():
 		// Closing the channel alone can leave the remote process running.
 		// Ask the server to terminate it first, then kill it if it lingers.
@@ -565,7 +583,7 @@ func (a *App) executeAICommand(ctx context.Context, ref domain.ConnectionRef, co
 		}
 		_ = session.Close()
 		status := "cancelled"
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) { status = "failed" }
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) { status = "unknown" }
 		return aiToolResult{Output:writer.String()+"\ncommand cancelled or timed out (remote process was sent SIGTERM): "+ctx.Err().Error(), Status:status}
 	}
 }
