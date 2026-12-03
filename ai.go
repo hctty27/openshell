@@ -352,6 +352,7 @@ func (a *App) runAI(ctx context.Context, cancel context.CancelFunc, taskID strin
 				"\n当前终端已经进入 Python REPL。ssh_exec 在同一个解释器的全局环境中执行 Python 代码，表达式按交互模式展示结果；不启动新解释器、不创建新 SSH。避免 input()、人工交互、exit()、quit()、阻塞操作和不可信代码；审查模式下有副作用或外部调用的代码必须申请确认。")
 		}
 	}
+	system += aiPromptText(language,"\nCompacted tool results are previews, not complete source or logs. If context_compacted is true or a middle-omitted marker appears, re-read the precise range before exact edits or conclusions; continuation metadata remains usable.","\n压缩后的工具结果仅为预览，不是完整源文件或日志。context_compacted 为 true 或出现中间省略标记时，精确修改或下结论前重新读取所需范围；续读标识和版本信息仍可使用。")
 	toolRegistry := newAIToolRegistry()
 	if terminalLease == nil {
 		system += aiPromptText(language,
@@ -407,6 +408,16 @@ func (a *App) runAI(ctx context.Context, cancel context.CancelFunc, taskID strin
 			chatMessages = aiPreparedMessages(c, system, historyEnd, true)
 			estimated = aiEstimateRequest(chatMessages, toolSpec)
 			a.emit("ai:context", map[string]any{"conversationId":c.ID, "status":"running"})
+		}
+		// Last resort: reduce only model-facing tool results, never user
+		// instructions, assistant calls, or the stored transcript.
+		if estimated+reserve > window {
+			for _,limit:=range []int{8192,2048,512}{
+				candidate:=aiPreparedMessagesWithLimits(c,system,historyEnd,true,512,limit)
+				cost:=aiEstimateRequest(candidate,toolSpec)
+				if cost<estimated{chatMessages=candidate;estimated=cost}
+				if estimated+reserve<=window{break}
+			}
 		}
 		if estimated+reserve > window {
 			end("failed", apperror.New("aiRequestExceedsContext", nil).Error())
