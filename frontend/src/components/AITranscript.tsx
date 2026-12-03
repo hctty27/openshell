@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock3, Layers, FilePenLine, FileText, FolderOpen, Terminal } from "lucide-react";
 import type { AIMessage, AIToolCall } from "../types";
 import { t } from "../i18n";
@@ -16,16 +16,21 @@ type TranscriptEntry =
 
 function buildTranscript(messages: AIMessage[]): TranscriptEntry[] {
   const results = new Map<string, AIMessage[]>();
+  let turn = 0;
   for (const message of messages) {
+    if (message.role === "user") turn++;
     if (message.role !== "tool" || !message.tool_call_id) continue;
-    const bucket = results.get(message.tool_call_id) ?? [];
+    const key = `${turn}:${message.tool_call_id}`;
+    const bucket = results.get(key) ?? [];
     bucket.push(message);
-    results.set(message.tool_call_id, bucket);
+    results.set(key, bucket);
   }
 
   const consumed = new Set<AIMessage>();
   const entries: TranscriptEntry[] = [];
+  turn = 0;
   for (const [index, message] of messages.entries()) {
+    if (message.role === "user") turn++;
     if (message.role === "system") continue;
     if (message.role === "tool") {
       if (!consumed.has(message)) {
@@ -35,7 +40,7 @@ function buildTranscript(messages: AIMessage[]): TranscriptEntry[] {
     }
     if (message.role === "assistant" && message.tool_calls?.length) {
       const steps = message.tool_calls.map(call => {
-        const result = results.get(call.id)?.shift();
+        const result = results.get(`${turn}:${call.id}`)?.shift();
         if (result) consumed.add(result);
         return { call, result };
       });
@@ -156,7 +161,7 @@ function groupRoutineCalls(entries: TranscriptEntry[]): DisplayEntry[] {
   return out;
 }
 
-function RoutineGroup({ count, children }: {count: number; children: React.ReactNode}) {
+function RoutineGroup({ count, children }: {count: number; children: ReactNode}) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
   return <div className="ai-step-routine">
