@@ -21,14 +21,20 @@ func TestAIMutationNonOverwritingAndScoped(t *testing.T) {
 	run:=func(req AIMutation)error{return m.AIMutate(ctx,ref,req)}
 	if err:=run(AIMutation{Operation:"mkdir",Path:dir});err!=nil{t.Fatal(err)}
 	if err:=run(AIMutation{Operation:"create",Path:file,Content:"hello"});err!=nil{t.Fatal(err)}
-	if err:=run(AIMutation{Operation:"create",Path:file,Content:"overwrite"});err==nil{t.Fatal("existing file overwritten")}
+	if err:=run(AIMutation{Operation:"create",Path:file,Content:"overwrite"});err==nil{t.Fatal("existing file overwritten")}else{
+		var uncertain *AIMutationUnconfirmedError
+		if errors.As(err,&uncertain){t.Fatalf("known preflight rejection mislabeled: %v",err)}
+	}
 	raw,err:=os.ReadFile(file)
 	if err!=nil||string(raw)!="hello"{t.Fatalf("content: %q %v",raw,err)}
 	info,err:=os.Stat(file)
 	if err!=nil||info.Mode().Perm()!=0600{t.Fatalf("initial permissions: %v %v",info,err)}
 	if err:=os.WriteFile(existing,[]byte("preserve"),0600);err!=nil{t.Fatal(err)}
 	if err:=run(AIMutation{Operation:"move",Path:file,Destination:existing});err==nil{t.Fatal("existing destination overwritten")}
-	if err:=run(AIMutation{Operation:"delete",Path:dir});err==nil{t.Fatal("nonempty directory recursively deleted")}
+	if err:=run(AIMutation{Operation:"delete",Path:dir});err==nil{t.Fatal("nonempty directory recursively deleted")}else{
+		var uncertain *AIMutationUnconfirmedError
+		if !errors.As(err,&uncertain){t.Fatalf("mutating request error must remain unconfirmed: %v",err)}
+	}
 	if err:=run(AIMutation{Operation:"move",Path:file,Destination:moved});err!=nil{t.Fatal(err)}
 	if err:=run(AIMutation{Operation:"chmod",Path:moved,Mode:"0640"});err!=nil{t.Fatal(err)}
 	info,err=os.Stat(moved)
