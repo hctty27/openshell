@@ -607,7 +607,9 @@ type aiStreamCall struct {
 }
 type aiStreamChunk struct {
 	Usage *struct { PromptTokens int `json:"prompt_tokens"` } `json:"usage"`
+	Error json.RawMessage `json:"error"`
 	Choices []struct {
+		FinishReason string `json:"finish_reason"`
 		Delta struct {
 			Content string `json:"content"`
 			ToolCalls []aiStreamCall `json:"tool_calls"`
@@ -621,15 +623,9 @@ func requestAICompletion(ctx context.Context, baseURL, key, model string, messag
 }
 
 func requestAICompletionWithUsage(ctx context.Context, baseURL, key, model string, messages []store.AIMessage, tools []map[string]any, onDelta func(string)) (store.AIMessage, int, error) {
-	msg, usage, err := requestAICompletionAttempt(ctx, baseURL, key, model, messages, tools, onDelta, true)
-	if err != nil {
-		lower := strings.ToLower(err.Error())
-		if (strings.Contains(lower, "stream_options") || strings.Contains(lower, "include_usage")) &&
-			(strings.Contains(lower, "400") || strings.Contains(lower, "422")) {
-			return requestAICompletionAttempt(ctx, baseURL, key, model, messages, tools, onDelta, false)
-		}
-	}
-	return msg, usage, err
+	return aiRetryCompletion(ctx,onDelta,func(ctx context.Context,usage bool,emit func(string))(store.AIMessage,int,error){
+		return requestAICompletionAttempt(ctx,baseURL,key,model,messages,tools,emit,usage)
+	},aiWaitRetry)
 }
 
 func requestAICompletionAttempt(ctx context.Context, baseURL, key, model string, messages []store.AIMessage, tools []map[string]any, onDelta func(string), requestUsage bool) (store.AIMessage, int, error) {
@@ -657,32 +653,47 @@ func requestAICompletionAttempt(ctx context.Context, baseURL, key, model string,
 	req.Header.Set("Accept","text/event-stream")
 	client:=&http.Client{Transport:aiHTTPTransport}
 	resp,err:=client.Do(req)
-	if err!=nil{return store.AIMessage{},0,err}
+	if err!=nil{
+		if ctx.Err()==nil&&reqCtx.Err()!=nil{return store.AIMessage{},0,&aiIncompleteStreamError{detail:"idle before response headers"}}
+		return store.AIMessage{},0,err
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode!=http.StatusOK {
 		data,_:=io.ReadAll(io.LimitReader(resp.Body,4096))
-		return store.AIMessage{},0,fmt.Errorf("AI API HTTP %d: %s",resp.StatusCode,redactAIKey(string(data),key))
+		return store.AIMessage{},0,&aiAPIHTTPError{status:resp.StatusCode,detail:redactAIKey(string(data),key),retryAfter:aiRetryAfter(resp.Header.Get("Retry-After"),time.Now())}
 	}
 	out:=store.AIMessage{Role:"assistant"}
 	parts:=map[int]*store.AIToolCall{}
-	scanner:=bufio.NewScanner(io.LimitReader(resp.Body,8*1024*1024))
+	limited:=&io.LimitedReader{R:resp.Body,N:8*1024*1024+1}
+	scanner:=bufio.NewScanner(limited)
 	scanner.Buffer(make([]byte,8192),2*1024*1024)
 	promptTokens := 0
+	done, finished := false,false
 	for scanner.Scan() {
 		idle.Reset(aiStreamIdleTimeout)
 		line:=strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line,"data:") { continue }
 		data:=strings.TrimSpace(strings.TrimPrefix(line,"data:"))
-		if data=="[DONE]" { break }
+		if data=="[DONE]" { done=true; break }
+		if data==""{continue}
 		var chunk aiStreamChunk
-		if err:=json.Unmarshal([]byte(data),&chunk);err!=nil { continue }
+		if err:=json.Unmarshal([]byte(data),&chunk);err!=nil { return store.AIMessage{},0,&aiIncompleteStreamError{detail:"invalid SSE JSON"} }
+		if len(chunk.Error)>0&&string(chunk.Error)!="null"{return store.AIMessage{},0,errors.New("AI provider returned a stream error") }
 		if chunk.Usage != nil && chunk.Usage.PromptTokens > 0 { promptTokens = chunk.Usage.PromptTokens }
 		for _,choice:=range chunk.Choices {
+			if choice.FinishReason!=""{
+				if choice.FinishReason!="stop"&&choice.FinishReason!="tool_calls"&&choice.FinishReason!="function_call"{return store.AIMessage{},0,fmt.Errorf("AI response stopped without completing: %s",redactAIKey(choice.FinishReason,key))}
+				finished=true
+			}
 			if choice.Delta.Content!="" { out.Content+=choice.Delta.Content; onDelta(choice.Delta.Content) }
 			for _,tc:=range choice.Delta.ToolCalls {
+				if tc.Index<0||tc.Index>=128{return store.AIMessage{},0,errors.New("AI response contains invalid tool call index")}
 				call:=parts[tc.Index]
 				if call==nil {call=&store.AIToolCall{Type:"function"};parts[tc.Index]=call}
-				if tc.ID!="" {call.ID=tc.ID}
+				if tc.ID!="" {
+					if call.ID!=""&&call.ID!=tc.ID{return store.AIMessage{},0,errors.New("AI response changed tool call ID mid-stream")}
+					call.ID=tc.ID
+				}
 				if tc.Type!="" {call.Type=tc.Type}
 				call.Function.Name+=tc.Function.Name
 				call.Function.Arguments+=tc.Function.Arguments
@@ -690,13 +701,23 @@ func requestAICompletionAttempt(ctx context.Context, baseURL, key, model string,
 		}
 	}
 	if err:=scanner.Err();err!=nil{
-		if ctx.Err()==nil && reqCtx.Err()!=nil { return store.AIMessage{},0,fmt.Errorf("AI API stream idle for more than %s", aiStreamIdleTimeout) }
+		if ctx.Err()==nil && reqCtx.Err()!=nil { return store.AIMessage{},0,&aiIncompleteStreamError{detail:fmt.Sprintf("idle for more than %s",aiStreamIdleTimeout)} }
 		return store.AIMessage{},0,err
 	}
+	if limited.N<=0{return store.AIMessage{},0,errors.New("AI response exceeds stream limit")}
+	if ctx.Err()!=nil{return store.AIMessage{},0,ctx.Err()}
+	if !done&&!finished{return store.AIMessage{},0,&aiIncompleteStreamError{detail:"missing completion marker"}}
+	seenIDs:=map[string]bool{}
 	for i:=0;i<len(parts);i++ {
 		call:=parts[i]
-		if call==nil {continue}
+		if call==nil{return store.AIMessage{},0,errors.New("AI response contains a missing tool call index")}
 		if call.ID=="" {return store.AIMessage{},0,apperror.New("aiMissingToolCallID", nil)}
+		if seenIDs[call.ID]{return store.AIMessage{},0,errors.New("AI response contains duplicate tool call IDs")}
+		seenIDs[call.ID]=true
+		var arguments map[string]json.RawMessage
+		if call.Type!="function"||call.Function.Name==""||json.Unmarshal([]byte(call.Function.Arguments),&arguments)!=nil||arguments==nil{
+			return store.AIMessage{},0,errors.New("AI response contains an incomplete or invalid tool call")
+		}
 		out.ToolCalls=append(out.ToolCalls,*call)
 	}
 	if out.Content=="" && len(out.ToolCalls)==0 {return store.AIMessage{},0,apperror.New("aiEmptyResponse", nil)}
