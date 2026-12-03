@@ -50,8 +50,10 @@ func aiDockerCommand(operation string,args aiToolArguments)(string,error){
 	}
 }
 
-func aiOpsReadApproval(in aiToolPolicyContext)aiApprovalPolicy{
-	if in.mode!="auto"&&in.args.NeedsConfirmation{return aiApprovalPolicy{Required:true,Policy:"model"}}
+func aiOpsReadApproval(_ aiToolPolicyContext)aiApprovalPolicy{
+	// These fixed, bounded inspection commands have no model-controlled
+	// flags or arguments that change their read-only behavior. Sensitive logs
+	// and lifecycle actions override this policy with mandatory approval.
 	return aiApprovalPolicy{}
 }
 
