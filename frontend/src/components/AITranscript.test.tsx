@@ -179,3 +179,85 @@ test("a tool call paused for approval says so instead of running", () => {
   expect(screen.getByText("等待你确认")).toBeTruthy();
   expect(screen.queryByText("执行中")).toBeNull();
 });
+
+test("groups routine completed calls without hiding errors or warnings", () => {
+  const messages: AIMessage[] = [{ role: "user", content: "inspect" }];
+  for (let i = 0; i < 5; i++) {
+    messages.push({ role: "assistant", content: "", tool_calls: tool("routine-" + i, "ssh_exec", { target: "s1", command: "inspect-" + i }) });
+    messages.push({ role: "tool", tool_call_id: "routine-" + i, status: "success", content: "output-" + i });
+  }
+  messages.push({ role: "assistant", content: "注意：检查配置风险。", tool_calls: tool("warn", "ssh_exec", { command: "check-config" }) });
+  messages.push({ role: "tool", tool_call_id: "warn", status: "success", content: "config" });
+  messages.push({ role: "assistant", content: "", tool_calls: tool("error", "ssh_exec", { command: "false" }) });
+  messages.push({ role: "tool", tool_call_id: "error", status: "failed", content: "original error" });
+  render(<AITranscript messages={messages} taskActive={false} />);
+  const group = screen.getByRole("button", { name: "已完成 5 次工具调用" });
+  expect(group.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("inspect-0")).toBeNull();
+  expect(screen.getByText("注意：检查配置风险。")).toBeTruthy();
+  expect(screen.getByText("original error")).toBeTruthy();
+  fireEvent.click(group);
+  expect(screen.getByText("inspect-0")).toBeTruthy();
+  const command = screen.getAllByRole("button", { name: /终端命令/ }).find(button => button.textContent?.includes("inspect-0"))!;
+  fireEvent.click(command);
+  expect(screen.getByText("output-0")).toBeTruthy();
+});
+
+test("shows process states instead of treating successful queries as completed jobs", () => {
+  const messages: AIMessage[] = [];
+  for (let i = 0; i < 5; i++) {
+    const id = "poll-" + i;
+    messages.push({ role: "assistant", content: "", tool_calls: tool(id, "process_status", { process_id: "p1", target: "s1" }) });
+    messages.push({ role: "tool", tool_call_id: id, status: "success", content: JSON.stringify({ process_id: "p1", state: i === 4 ? "failed" : "running", ...(i === 4 ? {exit_code: 2} : {}) }) });
+  }
+  render(<AITranscript messages={messages} />);
+  expect(screen.getByRole("button", { name: "已完成 4 次工具调用" })).toBeTruthy();
+  expect(screen.getByText("进程：失败 · 退出码 2")).toBeTruthy();
+  expect(screen.queryByText("成功")).toBeNull();
+  expect(screen.getByText(/"exit_code":2/)).toBeTruthy();
+});
+
+test("shows transfer byte progress as a snapshot, not a completed upload", () => {
+  render(<AITranscript messages={[
+    { role: "assistant", content: "", tool_calls: tool("upload", "sftp_upload", { target: "s1", path: "/tmp/a" }) },
+    { role: "tool", tool_call_id: "upload", status: "success", content: JSON.stringify({transfer_id: "t1", state: "running", bytes: 25, total: 100}) },
+  ]}/>);
+  expect(screen.getByText("传输：运行中（快照）")).toBeTruthy();
+  expect(screen.getByText("25%")).toBeTruthy();
+  const progress = screen.getByRole("progressbar", {name: "传输进度快照"}) as HTMLProgressElement;
+  expect(progress.value).toBe(25);
+  expect(progress.max).toBe(100);
+  expect(screen.queryByText("成功")).toBeNull();
+});
+
+test("does not invent a percentage when transfer total is unknown", () => {
+  render(<AITranscript messages={[
+    { role: "assistant", content: "", tool_calls: tool("upload", "sftp_upload", { path: "/tmp/a" }) },
+    { role: "tool", tool_call_id: "upload", status: "success", content: JSON.stringify({transfer_id: "t1", state: "queued", bytes: 0, total: 0}) },
+  ]}/>);
+  expect(screen.getByText("传输：排队中")).toBeTruthy();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
+test("keeps historical pending calls separate from a new turn with reused IDs", () => {
+  const messages: AIMessage[] = [
+    { role: "user", content: "old task" },
+    { role: "assistant", content: "", tool_calls: tool("same", "ssh_exec", { command: "old command" }) },
+    { role: "user", content: "new task" },
+    { role: "assistant", content: "", tool_calls: [
+      ...tool("same", "ssh_exec", { command: "new command" })!,
+      ...tool("next", "ssh_exec", { command: "next command" })!,
+      ...tool("later", "ssh_exec", { command: "later command" })!,
+    ] },
+    { role: "tool", tool_call_id: "same", status: "success", content: "new output" },
+  ];
+  const view = render(<AITranscript messages={messages} taskActive={true} />);
+  expect(screen.getByText("结果未记录")).toBeTruthy();
+  expect(screen.getByText("成功")).toBeTruthy();
+  expect(screen.getByText("执行中")).toBeTruthy();
+  expect(screen.getByText("等待执行")).toBeTruthy();
+  view.rerender(<AITranscript messages={messages} taskActive={false}/>);
+  expect(screen.queryByText("执行中")).toBeNull();
+  expect(screen.queryByText("等待执行")).toBeNull();
+  expect(screen.getAllByText("结果未记录")).toHaveLength(3);
+});
