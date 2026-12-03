@@ -183,7 +183,7 @@ test("a tool call paused for approval says so instead of running", () => {
 test("groups routine completed calls without hiding errors or warnings", () => {
   const messages: AIMessage[] = [{ role: "user", content: "inspect" }];
   for (let i = 0; i < 5; i++) {
-    messages.push({ role: "assistant", content: "", tool_calls: tool("routine-" + i, "sftp_read", { target: "s1", path: "/tmp/inspect-" + i }) });
+    messages.push({ role: "assistant", content: "", tool_calls: tool("routine-" + i, "sftp_list", { target: "s1", path: "/tmp/inspect-" + i }) });
     messages.push({ role: "tool", tool_call_id: "routine-" + i, status: "success", content: "output-" + i });
   }
   messages.push({ role: "assistant", content: "注意：检查配置风险。", tool_calls: tool("warn", "ssh_exec", { command: "check-config" }) });
@@ -198,7 +198,7 @@ test("groups routine completed calls without hiding errors or warnings", () => {
   expect(screen.getByText("original error")).toBeTruthy();
   fireEvent.click(group);
   expect(screen.getByText("inspect-0")).toBeTruthy();
-  const command = screen.getAllByRole("button", { name: /读取文件/ }).find(button => button.textContent?.includes("/tmp/inspect-0"))!;
+  const command = screen.getAllByRole("button", { name: /查看目录/ }).find(button => button.textContent?.includes("/tmp/inspect-0"))!;
   fireEvent.click(command);
   expect(screen.getByText("output-0")).toBeTruthy();
 });
