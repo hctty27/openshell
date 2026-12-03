@@ -2,6 +2,29 @@
 
 ## 未发布
 
+## 1.0.47 — 2026-12-03
+
+- feat(ai): merge native SSH, SFTP and system/Docker tools (#338)
+- test(ai): verify Docker argument boundaries and operation approvals
+- feat(ai): integrate system inspection and Docker tools
+- feat(ai): integrate system inspection and Docker tools
+- feat(ai): integrate system inspection and Docker tools
+- feat(ai): integrate system inspection and Docker tools
+- feat(ai): integrate system inspection and Docker tools
+- feat(ai): integrate system inspection and Docker tools
+- feat(ai): integrate system inspection and Docker tools
+- feat(ai): add fixed-command system and Docker operations
+- fix(ai): remove unused large-file reader import
+- test(ai): ensure picker cancellation and transfer scope preserve local privacy
+- test(ai): real SFTP large log paging and safe binary transfer round trip
+- fix(ai): remove unused transfer import
+- feat(ai): wire large-file reads and user-authorized transfers
+- feat(ai): wire large-file reads and user-authorized transfers
+- feat(ai): wire large-file reads and user-authorized transfers
+- feat(ai): wire large-file reads and user-authorized transfers
+- feat(ai): wire large-file reads and user-authorized transfers
+- feat(ai): wire large-file reads and user-authorized transfers
+
 ## 1.0.46 — 2026-12-02
 
 - refactor(ai): centralize AI tool registry (#336)
