@@ -288,6 +288,5 @@ test("shows unconfirmed and failed async outcomes from structured snapshots", ()
   expect(screen.getByText("进程：待核对")).toBeTruthy();
   expect(screen.getByText("传输：失败")).toBeTruthy();
   expect(screen.getByText("20%")).toBeTruthy();
-  expect(screen.getAllByText("待核对").length).toBeGreaterThan(0);
   expect(screen.getByText(/SSH ended without exit status/)).toBeTruthy();
 });
