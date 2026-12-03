@@ -17,6 +17,10 @@ func TestAITransferScopeAndLocalPrivacy(t *testing.T){
 	result:=aiTransferResult(files.Task{ID:"transfer",Source:"private-local-file",Destination:"private-local-destination",Error:"private-os-error",Status:"failed"})
 	for _,secret:=range []string{"private-local-file","private-local-destination","private-os-error"}{if strings.Contains(result.Output,secret){t.Fatal("local data exposed",secret)}}
 	if !strings.Contains(result.Output,"failed"){t.Fatal("failed transfer state lost")}
+	if result.Status!="unknown"{t.Fatalf("failed transfer must be non-replayable: %s",result.Status)}
+	if got:=aiTransferResult(files.Task{ID:"cancelled",Status:"cancelled"});got.Status!="cancelled"{t.Fatalf("cancelled transfer status: %s",got.Status)}
+	if got:=aiTransferResult(files.Task{ID:"running",Status:"running"});got.Status!="success"{t.Fatalf("accepted running transfer status: %s",got.Status)}
+	if got:=aiTransferResult(files.Task{ID:"done",Status:"completed"});got.Status!="success"{t.Fatalf("completed transfer status: %s",got.Status)}
 }
 
 func TestAITransferApprovalAndCancelledPicker(t *testing.T){

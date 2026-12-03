@@ -80,6 +80,8 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
     setStream("");
   };
   const [approval, setApproval] = useState<Approval | null>(null);
+  const [approvalSubmitting, setApprovalSubmitting] = useState<string | null>(null);
+  const approvalInFlight = useRef<string | null>(null);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [contextInfo, setContextInfo] = useState<AIContextStats | null>(null);
@@ -461,6 +463,22 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
     }
   };
 
+  const decideApproval = async (request: Approval, approved: boolean) => {
+    if (approvalInFlight.current !== null) return;
+    approvalInFlight.current = request.approvalId;
+    setApprovalSubmitting(request.approvalId);
+    setError("");
+    try {
+      await api.AIApprove(request.approvalId, approved);
+      setApproval(current => current?.approvalId === request.approvalId ? null : current);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      approvalInFlight.current = null;
+      setApprovalSubmitting(null);
+    }
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const text = message.trim();
@@ -560,7 +578,8 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
           )}
           <div className="ai-messages" ref={messagesRef} onScroll={onMessagesScroll}>
             {!current?.messages.length && <div className="ai-welcome"><Sparkles size={26}/><h3>{t("ai:welcomeTitle")}</h3><p>{t("ai:welcomeDescription")}</p></div>}
-            <AITranscript messages={current?.messages ?? []} awaitingCallId={approval?.callId}
+            <AITranscript key={current?.id ?? ""} messages={current?.messages ?? []} awaitingCallId={approval?.callId}
+              taskActive={!!running && running.conversationId === current?.id}
               execution={current?.execution === "terminal" ? "terminal" : "independent"} />
             {stream && <div className="ai-message ai-message--assistant ai-message--stream"><pre>{stream}</pre></div>}
             {approval && (
@@ -579,8 +598,8 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
                 {(approval.reason || !approval.policy || approval.policy === "model") &&
                   <p>{approval.reason || t("ai:approvalReason")}</p>}
                 <pre>{approval.command}</pre>
-                <div><button onClick={() => { void api.AIApprove(approval.approvalId, false); setApproval(null); }}>{t("ai:reject")}</button>
-                  <button className="ai-primary" onClick={() => { void api.AIApprove(approval.approvalId, true); setApproval(null); }}>{t("ai:allowExecution")}</button></div>
+                <div><button disabled={approvalSubmitting !== null} onClick={() => void decideApproval(approval, false)}>{t("ai:reject")}</button>
+                  <button className="ai-primary" disabled={approvalSubmitting !== null} onClick={() => void decideApproval(approval, true)}>{t(approvalSubmitting === approval.approvalId ? "ai:submittingApproval" : "ai:allowExecution")}</button></div>
               </div>
             )}
             {status && <p className={`ai-status ${running ? "" : "ai-status--error"}`}>

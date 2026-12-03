@@ -39,7 +39,19 @@ func aiTransferResult(task files.Task)aiToolResult{
 	// Do not send local filenames, local paths, or OS errors to the model.
 	result:=map[string]any{"transfer_id":task.ID,"state":task.Status,"bytes":task.Bytes,"total":task.Total,"direction":task.Direction}
 	if task.Status=="failed"{result["detail"]="Transfer failed; see the OpenShell transfer center for the local error."}
-	return aiProcessResult(result)
+	out:=aiProcessResult(result)
+	switch task.Status {
+	case "failed":
+		// A failed transfer may have left a partial destination. Inspect before replay.
+		out.Status="unknown"
+	case "cancelled":
+		out.Status="cancelled"
+	case "queued","running","completed":
+		out.Status="success"
+	default:
+		out.Status="unknown"
+	}
+	return out
 }
 func executeAITransferStart(a *App,_ context.Context,in aiToolExecutionContext,direction string)aiToolResult{
 	if in.transfers.count()>=8{return aiToolFailed("AI task transfer limit reached")}

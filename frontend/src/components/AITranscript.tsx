@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock3, FilePenLine, FileText, FolderOpen, Terminal } from "lucide-react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock3, Layers, FilePenLine, FileText, FolderOpen, Terminal } from "lucide-react";
 import type { AIMessage, AIToolCall } from "../types";
 import { t } from "../i18n";
 import { useTranslation } from "react-i18next";
@@ -16,16 +16,21 @@ type TranscriptEntry =
 
 function buildTranscript(messages: AIMessage[]): TranscriptEntry[] {
   const results = new Map<string, AIMessage[]>();
+  let turn = 0;
   for (const message of messages) {
+    if (message.role === "user") turn++;
     if (message.role !== "tool" || !message.tool_call_id) continue;
-    const bucket = results.get(message.tool_call_id) ?? [];
+    const key = `${turn}:${message.tool_call_id}`;
+    const bucket = results.get(key) ?? [];
     bucket.push(message);
-    results.set(message.tool_call_id, bucket);
+    results.set(key, bucket);
   }
 
   const consumed = new Set<AIMessage>();
   const entries: TranscriptEntry[] = [];
+  turn = 0;
   for (const [index, message] of messages.entries()) {
+    if (message.role === "user") turn++;
     if (message.role === "system") continue;
     if (message.role === "tool") {
       if (!consumed.has(message)) {
@@ -35,7 +40,7 @@ function buildTranscript(messages: AIMessage[]): TranscriptEntry[] {
     }
     if (message.role === "assistant" && message.tool_calls?.length) {
       const steps = message.tool_calls.map(call => {
-        const result = results.get(call.id)?.shift();
+        const result = results.get(`${turn}:${call.id}`)?.shift();
         if (result) consumed.add(result);
         return { call, result };
       });
@@ -71,7 +76,124 @@ function stringArg(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-type ToolState = "running" | "success" | "failed" | "unknown";
+type ToolState = "running" | "success" | "failed" | "unknown" | "interrupted" | "queued";
+type JobSnapshot = {
+  kind: "process" | "transfer";
+  key: string;
+  state: string;
+  exitCode?: number;
+  bytes?: number;
+  total?: number;
+};
+
+const processStates = new Set(["starting", "running", "stopping", "succeeded", "failed", "cancelled", "unknown"]);
+const transferStates = new Set(["queued", "running", "completed", "failed", "cancelled"]);
+
+function jobSnapshot(step: ToolStep): JobSnapshot | undefined {
+  if (!step.result || !["success", "failed", "unknown", "cancelled"].includes(step.result.status ?? "")) return;
+  const name = step.call.function.name;
+  const process = ["process_start", "process_status", "process_output", "process_terminate"].includes(name);
+  const transfer = ["sftp_upload", "sftp_download", "transfer_status"].includes(name);
+  if (!process && !transfer) return;
+  try {
+    const value = JSON.parse(step.result.content);
+    const id = process ? value?.process_id : value?.transfer_id;
+    if (typeof id !== "string" || !id || !(process ? processStates : transferStates).has(value?.state)) return;
+    const snapshot: JobSnapshot = { kind: process ? "process" : "transfer", key: (process ? "p:" : "t:") + id, state: value.state };
+    if (Number.isInteger(value.exit_code)) snapshot.exitCode = value.exit_code;
+    if (transfer && Number.isFinite(value.bytes) && Number.isFinite(value.total) &&
+      value.bytes >= 0 && value.total > 0 && value.bytes <= value.total) {
+      snapshot.bytes = value.bytes;
+      snapshot.total = value.total;
+    }
+    return snapshot;
+  } catch { return; }
+}
+
+function jobStateLabel(state: string): string {
+  switch (state) {
+    case "starting": return t("ai:jobState_starting");
+    case "running": return t("ai:jobState_running");
+    case "stopping": return t("ai:jobState_stopping");
+    case "succeeded": return t("ai:jobState_succeeded");
+    case "completed": return t("ai:jobState_completed");
+    case "failed": return t("ai:jobState_failed");
+    case "cancelled": return t("ai:jobState_cancelled");
+    case "queued": return t("ai:jobState_queued");
+    default: return t("ai:jobState_unknown");
+  }
+}
+
+function snapshotLabel(snapshot: JobSnapshot): string {
+  return t(snapshot.kind === "process" ? "ai:processSnapshot" : "ai:transferSnapshot", {
+    state: jobStateLabel(snapshot.state),
+  }) + (snapshot.exitCode !== undefined ? ` · ${t("ai:jobExitCode", { code: snapshot.exitCode })}` : "");
+}
+
+const routineReadTools = new Set([
+  "sftp_list", "process_status", "transfer_status",
+  "system_overview", "system_disk", "system_processes", "system_network",
+  "docker_containers", "docker_images", "docker_stats", "docker_inspect",
+]);
+
+function importantToolNote(note: string): boolean {
+  return /警告|风险|注意|失败|异常|不可逆|丢失|谨慎|请确认|无法|已停止|warning|risk|caution|failed|error|irreversible|lost|confirm|unable|stopped/i.test(note);
+}
+
+type ToolEntry = Extract<TranscriptEntry, {kind: "tools"}>;
+type DisplayEntry = TranscriptEntry | {kind: "collapsed"; id: string; entries: ToolEntry[]; count: number};
+
+// Preserve warnings, unfinished calls and the latest observed state of each
+// process/transfer in every user turn. Only routine completed calls are grouped.
+function groupRoutineCalls(entries: TranscriptEntry[]): DisplayEntry[] {
+  const latest = new Set<ToolStep>();
+  let byHandle = new Map<string, ToolStep>();
+  for (const entry of entries) {
+    if (entry.kind === "message" && entry.message.role === "user") byHandle = new Map();
+    if (entry.kind !== "tools") continue;
+    for (const step of entry.steps) {
+      const snapshot = jobSnapshot(step);
+      if (!snapshot) continue;
+      const previous = byHandle.get(snapshot.key);
+      if (previous) latest.delete(previous);
+      byHandle.set(snapshot.key, step);
+      latest.add(step);
+    }
+  }
+  const out: DisplayEntry[] = [];
+  let run: ToolEntry[] = [];
+  const flush = () => {
+    const count = run.reduce((sum, entry) => sum + entry.steps.length, 0);
+    if (count >= 4) out.push({kind: "collapsed", id: "routine-" + run[0].id, entries: run, count});
+    else out.push(...run);
+    run = [];
+  };
+  for (const entry of entries) {
+    const routine = entry.kind === "tools" && !importantToolNote(entry.note) && entry.steps.every(step => {
+      const snapshot = jobSnapshot(step);
+      return routineReadTools.has(step.call.function.name) && !!step.result && toolState(step.call, step.result) === "success" && !latest.has(step) &&
+        (!snapshot || !["failed", "cancelled", "unknown"].includes(snapshot.state));
+    });
+    if (routine && entry.kind === "tools") run.push(entry);
+    else { flush(); out.push(entry); }
+  }
+  flush();
+  return out;
+}
+
+function RoutineGroup({ count, children }: {count: number; children: ReactNode}) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  return <div className="ai-step-routine">
+    <button type="button" className="ai-step-routine-toggle" aria-expanded={expanded} aria-controls={id}
+      onClick={() => setExpanded(value => !value)}>
+      <Layers size={13} aria-hidden="true"/>
+      <span>{t("ai:routineCalls", {count})}</span>
+      {expanded ? <ChevronDown size={13} aria-hidden="true"/> : <ChevronRight size={13} aria-hidden="true"/>}
+    </button>
+    {expanded && <div id={id} className="ai-step-routine-content">{children}</div>}
+  </div>;
+}
 
 function toolState(call: AIToolCall, result?: AIMessage): ToolState {
   if (!result) return "running";
@@ -153,31 +275,40 @@ function toolIcon(call: AIToolCall) {
   }
 }
 
-function AIToolCard({ step, execution, note, awaitingApproval }: {
+function AIToolCard({ step, execution, note, awaitingApproval, pendingState = "running" }: {
   step: ToolStep;
   execution: "independent" | "terminal";
   note?: string;
   awaitingApproval?: boolean;
+  pendingState?: "running" | "queued" | "interrupted";
 }) {
   useTranslation("ai");
   const { call, result } = step;
-  const state = toolState(call, result);
-  const [expanded, setExpanded] = useState(state === "failed" || state === "unknown");
-  useEffect(() => {
-    if (state === "failed" || state === "unknown") setExpanded(true);
-  }, [state]);
+  const snapshot = jobSnapshot(step);
+  const state: ToolState = !result ? pendingState :
+    snapshot?.state === "failed" ? "failed" :
+    snapshot?.state === "unknown" ? "unknown" :
+    snapshot?.state === "cancelled" ? "interrupted" :
+    toolState(call, result);
+  const showError = (state === "failed" && result?.status !== "cancelled") || state === "unknown" || state === "interrupted";
+  const [expanded, setExpanded] = useState(showError);
+  useEffect(() => { if (showError) setExpanded(true); }, [showError]);
   const title = toolTitle(call);
   const statusLabel = result?.status === "rejected" ? t("ai:toolRejected") :
     result?.status === "cancelled" ? t("ai:taskCancelled") :
+    snapshot ? snapshotLabel(snapshot) :
+    state === "interrupted" ? t("ai:toolInterrupted") :
+    state === "queued" ? t("ai:toolQueued") :
     state === "success" ? t("ai:success") :
     state === "failed" ? (result?.exit_code !== undefined ? t("ai:failedWithExitCode", { code: result.exit_code }) : t("ai:failed")) : state === "running" ? t(awaitingApproval ? "ai:awaitingApproval" : "ai:inProgress") : t("ai:needsReview");
   const Icon = toolIcon(call);
-  const StatusIcon = state === "success" ? CheckCircle2 :
-    state === "failed" ? AlertCircle : Clock3;
-  const id = `ai-tool-detail-${call.id}`;
+  const snapshotComplete = snapshot?.state === "succeeded" || snapshot?.state === "completed";
+  const StatusIcon = state === "failed" || state === "unknown" || state === "interrupted" || snapshot?.state === "cancelled" ? AlertCircle :
+    state === "success" && (!snapshot || snapshotComplete) ? CheckCircle2 : Clock3;
+  const id = useId();
 
   return (
-    <div className={`ai-step-card ai-step-card--${state}`}>
+    <div className={`ai-step-card ai-step-card--${state}${snapshot && !snapshotComplete && state === "success" ? " ai-step-card--observed" : ""}`}>
       <button type="button" className="ai-step-summary"
         aria-expanded={expanded} aria-controls={id}
         onClick={() => setExpanded(value => !value)}
@@ -190,6 +321,12 @@ function AIToolCard({ step, execution, note, awaitingApproval }: {
         <span className="ai-step-status"><StatusIcon size={13} aria-hidden="true" />{statusLabel}</span>
         {expanded ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
       </button>
+      {snapshot?.bytes !== undefined && snapshot.total !== undefined && (
+        <div className="ai-step-transfer-progress">
+          <progress aria-label={t("ai:transferProgressSnapshot")} value={snapshot.bytes} max={snapshot.total}/>
+          <span>{Math.floor(snapshot.bytes / snapshot.total * 100)}%</span>
+        </div>
+      )}
       {expanded && (
         <div id={id} className="ai-step-detail">
           {note?.trim() && <p className="ai-step-note">{note.trim()}</p>}
@@ -198,55 +335,55 @@ function AIToolCard({ step, execution, note, awaitingApproval }: {
           <div className="ai-step-detail-heading">{t("ai:toolArguments")}</div>
           <pre>{call.function.arguments}</pre>
           <div className="ai-step-detail-heading">{t("ai:toolResult")}</div>
-          <pre>{result?.content || (state === "running" ? t("ai:waitingForResult") : t("ai:noOutput"))}</pre>
+          <pre>{result?.content || (!result ? t(state === "interrupted" ? "ai:toolInterruptedDetail" : state === "queued" ? "ai:toolQueued" : "ai:waitingForResult") : t("ai:noOutput"))}</pre>
         </div>
       )}
     </div>
   );
 }
 
-export default function AITranscript({ messages, execution = "independent", awaitingCallId }: {
+export default function AITranscript({ messages, execution = "independent", awaitingCallId, taskActive = true }: {
   messages: AIMessage[];
   execution?: "independent" | "terminal";
   /** Tool call that is paused until the user approves or rejects it. */
   awaitingCallId?: string;
+  /** False for saved/finished conversations, so missing results are not running. */
+  taskActive?: boolean;
 }) {
   useTranslation("ai");
-  const entries = buildTranscript(messages);
-  return (
-    <>
-      {entries.map(entry => {
-        if (entry.kind === "tools") {
-          const importantNote = /警告|风险|注意|失败|异常|不可逆|丢失|谨慎|请确认|无法|已停止|warning|risk|caution|failed|error|irreversible|lost|confirm|unable|stopped/i.test(entry.note);
-          return (
-            <div key={entry.id} className="ai-step-group" aria-label={t("ai:executionHistory")}>
-              {importantNote && <p className="ai-step-warning">{entry.note}</p>}
-              {entry.steps.map((step, index) => (
-                <AIToolCard key={step.call.id || index} step={step} execution={execution}
-                  awaitingApproval={!!awaitingCallId && step.call.id === awaitingCallId}
-                  note={index === 0 && !importantNote ? entry.note : undefined} />
-              ))}
-            </div>
-          );
-        }
-        if (entry.kind === "orphan") {
-          return (
-            <details key={entry.id} className="ai-step-orphan">
-              <summary>{t("ai:previousToolResults")}</summary>
-              <pre>{entry.message.content}</pre>
-            </details>
-          );
-        }
-        return entry.message.role === "user" ? (
-          <div className="ai-message ai-message--user" key={entry.id}>
-            <pre>{entry.message.content}</pre>
-          </div>
-        ) : (
-          <div className="ai-message ai-message--assistant" key={entry.id}>
-            <pre>{entry.message.content}</pre>
-          </div>
-        );
+  const entries = useMemo(() => buildTranscript(messages), [messages]);
+  const display = useMemo(() => groupRoutineCalls(entries), [entries]);
+  let lastUser = -1;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (entry.kind === "message" && entry.message.role === "user") lastUser = i;
+  }
+  const currentEntries = new Set(entries.slice(lastUser + 1));
+  const firstPending = entries.slice(lastUser + 1).flatMap(entry => entry.kind === "tools" ? entry.steps : []).find(step => !step.result);
+  const renderTools = (entry: ToolEntry) => {
+    const importantNote = importantToolNote(entry.note);
+    return <div key={entry.id} className="ai-step-group" aria-label={t("ai:executionHistory")}>
+      {importantNote && <p className="ai-step-warning">{entry.note}</p>}
+      {entry.steps.map((step, index) => {
+        const awaitingApproval = !!awaitingCallId && step.call.id === awaitingCallId && currentEntries.has(entry);
+        const pendingState = !taskActive || !currentEntries.has(entry) ? "interrupted" :
+          awaitingApproval || step === firstPending ? "running" : "queued";
+        return <AIToolCard key={step.call.id || index} step={step} execution={execution}
+          awaitingApproval={awaitingApproval} pendingState={pendingState}
+          note={index === 0 && !importantNote ? entry.note : undefined} />;
       })}
-    </>
-  );
+    </div>;
+  };
+  return <>
+    {display.map(entry => {
+      if (entry.kind === "collapsed") return <RoutineGroup key={entry.id} count={entry.count}>{entry.entries.map(renderTools)}</RoutineGroup>;
+      if (entry.kind === "tools") return renderTools(entry);
+      if (entry.kind === "orphan") return <details key={entry.id} className="ai-step-orphan">
+        <summary>{t("ai:previousToolResults")}</summary><pre>{entry.message.content}</pre>
+      </details>;
+      return <div className={`ai-message ai-message--${entry.message.role === "user" ? "user" : "assistant"}`} key={entry.id}>
+        <pre>{entry.message.content}</pre>
+      </div>;
+    })}
+  </>;
 }

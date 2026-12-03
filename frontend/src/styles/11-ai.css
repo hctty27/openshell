@@ -977,3 +977,22 @@
 .ai-context-compact:hover:not(:disabled) { border-color: var(--accent-border); }
 .ai-context-compact:disabled { opacity: 1; color: var(--text-muted); background: var(--field-bg); cursor: default; }
 
+
+/* Compact execution history; job state is an observed snapshot, not a live subscription. */
+.ai-step-group { gap: 3px; }
+.ai-step-card { border-radius: 6px; }
+.ai-step-summary { min-height: 30px; padding: 5px 7px; gap: 5px; }
+.ai-step-status { max-width: 47%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-step-status > svg { flex: 0 0 auto; }
+.ai-step-card--observed .ai-step-status { color: var(--text-secondary); }
+.ai-step-card--unknown .ai-step-status,
+.ai-step-card--interrupted .ai-step-status { color: var(--warning); }
+.ai-step-routine { min-width: 0; border: 1px solid var(--border); border-radius: 6px; }
+.ai-step-routine-toggle { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding: 5px 7px; text-align: left; font-size: 11px; color: var(--text-secondary); }
+.ai-step-routine-toggle:hover { background: var(--hover); }
+.ai-step-routine-toggle > span { flex: 1; min-width: 0; }
+.ai-step-routine-toggle > svg { flex: 0 0 auto; }
+.ai-step-routine-content { display: flex; flex-direction: column; gap: 3px; padding: 4px; border-top: 1px solid var(--border); }
+.ai-step-transfer-progress { display: flex; align-items: center; gap: 6px; padding: 0 8px 5px; font-size: 10px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ai-step-transfer-progress progress { flex: 1; min-width: 0; height: 4px; accent-color: var(--accent-fill); }
+.ai-step-transfer-progress > span { flex: 0 0 auto; }
