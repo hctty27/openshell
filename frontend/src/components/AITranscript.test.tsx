@@ -277,3 +277,17 @@ test("never hides arbitrary shell commands or mutating tools inside routine grou
   expect(screen.getAllByRole("button", { name: /sftp_delete/ })).toHaveLength(5);
   expect(screen.getAllByRole("button", { name: /终端命令/ })).toHaveLength(5);
 });
+
+test("shows unconfirmed and failed async outcomes from structured snapshots", () => {
+  render(<AITranscript messages={[
+    { role: "assistant", content: "", tool_calls: tool("process-unknown", "process_status", { process_id: "p1" }) },
+    { role: "tool", tool_call_id: "process-unknown", status: "unknown", content: JSON.stringify({ process_id: "p1", state: "unknown", detail: "SSH ended without exit status" }) },
+    { role: "assistant", content: "", tool_calls: tool("transfer-failed", "transfer_status", { transfer_id: "t1" }) },
+    { role: "tool", tool_call_id: "transfer-failed", status: "unknown", content: JSON.stringify({ transfer_id: "t1", state: "failed", bytes: 20, total: 100 }) },
+  ]} taskActive={false}/>);
+  expect(screen.getByText("进程：待核对")).toBeTruthy();
+  expect(screen.getByText("传输：失败")).toBeTruthy();
+  expect(screen.getByText("20%")).toBeTruthy();
+  expect(screen.getAllByText("待核对").length).toBeGreaterThan(0);
+  expect(screen.getByText(/SSH ended without exit status/)).toBeTruthy();
+});
