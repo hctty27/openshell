@@ -294,6 +294,19 @@ func aiProcessResult(value any) aiToolResult {
 	return aiToolResult{Output: string(data), Status: "success"}
 }
 
+func aiProcessSnapshotResult(snapshot aiProcessSnapshot) aiToolResult {
+	result := aiProcessResult(snapshot)
+	switch snapshot.State {
+	case "unknown":
+		result.Status = "unknown"
+	case "failed":
+		result.Status = "failed"
+	case "cancelled":
+		result.Status = "cancelled"
+	}
+	return result
+}
+
 func executeAIProcessStart(a *App, _ context.Context, in aiToolExecutionContext) aiToolResult {
 	if len(strings.TrimSpace(in.args.Command)) == 0 || len(in.args.Command) > 8192 { return aiToolFailed("invalid command length") }
 	p, err := in.processes.start(in.taskContext, in.ref, in.args.Command, func(ref domain.ConnectionRef, writer io.Writer) (aiProcessSession, error) {
@@ -304,7 +317,7 @@ func executeAIProcessStart(a *App, _ context.Context, in aiToolExecutionContext)
 		return session, nil
 	})
 	if err != nil { return aiToolFailed(err.Error()) }
-	return aiProcessResult(p.snapshot())
+	return aiProcessSnapshotResult(p.snapshot())
 }
 
 func executeAIProcessList(_ *App, _ context.Context, in aiToolExecutionContext) aiToolResult {
@@ -316,7 +329,7 @@ func executeAIProcessStatus(_ *App, ctx context.Context, in aiToolExecutionConte
 	if err != nil { return aiToolFailed(err.Error()) }
 	wait, err := aiProcessWait(in.args.WaitMS)
 	if err != nil { return aiToolFailed(err.Error()) }
-	return aiProcessResult(p.status(ctx, wait))
+	return aiProcessSnapshotResult(p.status(ctx, wait))
 }
 
 func executeAIProcessOutput(_ *App, ctx context.Context, in aiToolExecutionContext) aiToolResult {
@@ -326,14 +339,14 @@ func executeAIProcessOutput(_ *App, ctx context.Context, in aiToolExecutionConte
 	if err != nil { return aiToolFailed(err.Error()) }
 	out, err := p.output(ctx, in.args.Offset, wait)
 	if err != nil { return aiToolFailed(err.Error()) }
-	return aiProcessResult(out)
+	return aiProcessSnapshotResult(out.aiProcessSnapshot)
 }
 
 func executeAIProcessTerminate(_ *App, _ context.Context, in aiToolExecutionContext) aiToolResult {
 	p, err := in.processes.lookup(in.ref, in.args.ProcessID)
 	if err != nil { return aiToolFailed(err.Error()) }
 	p.cancel()
-	return aiProcessResult(p.snapshot())
+	return aiProcessSnapshotResult(p.snapshot())
 }
 
 func aiProcessApproval(input aiToolPolicyContext) aiApprovalPolicy {
