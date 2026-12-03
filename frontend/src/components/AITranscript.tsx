@@ -131,10 +131,9 @@ function snapshotLabel(snapshot: JobSnapshot): string {
 }
 
 const routineReadTools = new Set([
-  "sftp_list", "sftp_read", "sftp_read_range", "sftp_read_chunk",
-  "sftp_search_files", "sftp_search_content", "process_status", "process_output",
-  "transfer_status", "system_overview", "system_disk", "system_processes",
-  "system_network", "docker_containers", "docker_images", "docker_stats", "docker_inspect",
+  "sftp_list", "process_status", "transfer_status",
+  "system_overview", "system_disk", "system_processes", "system_network",
+  "docker_containers", "docker_images", "docker_stats", "docker_inspect",
 ]);
 
 function importantToolNote(note: string): boolean {
