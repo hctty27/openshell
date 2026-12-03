@@ -90,7 +90,7 @@ const processStates = new Set(["starting", "running", "stopping", "succeeded", "
 const transferStates = new Set(["queued", "running", "completed", "failed", "cancelled"]);
 
 function jobSnapshot(step: ToolStep): JobSnapshot | undefined {
-  if (!step.result || !["success", "unknown", "cancelled"].includes(step.result.status ?? "")) return;
+  if (!step.result || !["success", "failed", "unknown", "cancelled"].includes(step.result.status ?? "")) return;
   const name = step.call.function.name;
   const process = ["process_start", "process_status", "process_output", "process_terminate"].includes(name);
   const transfer = ["sftp_upload", "sftp_download", "transfer_status"].includes(name);
