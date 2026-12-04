@@ -83,7 +83,7 @@ def validate():
     assert sitemap_urls == ["https://openshell.hcsi.cc/"], f"Unexpected sitemap URLs: {sitemap_urls}"
     robots = (ROOT / "robots.txt").read_text(encoding="utf-8")
     assert "Sitemap: https://openshell.hcsi.cc/sitemap.xml" in robots
-    assert "testnb.me" not in html + robots + "\\n".join(sitemap_urls)
+    assert "testnb.me" not in html + robots + "\n".join(sitemap_urls)
     print(f"Verified {parser.element_count} HTML elements, {len(parser.local_assets)} local assets, "
           f"{len(parser.translations | parser.alt_translations)} bilingual translations.")
 
