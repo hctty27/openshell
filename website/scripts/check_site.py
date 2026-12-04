@@ -78,8 +78,12 @@ def validate():
     assert "script-src 'self'" in headers
     assert "unsafe-inline" not in headers
     assert "api.github.com" in headers
-    ET.parse(ROOT / "sitemap.xml")
-    assert (ROOT / "robots.txt").is_file()
+    sitemap = ET.parse(ROOT / "sitemap.xml")
+    sitemap_urls = [node.text for node in sitemap.findall(".//{http://www.sitemaps.org/schemas/sitemap/0.9}loc")]
+    assert sitemap_urls == ["https://openshell.hcsi.cc/"], f"Unexpected sitemap URLs: {sitemap_urls}"
+    robots = (ROOT / "robots.txt").read_text(encoding="utf-8")
+    assert "Sitemap: https://openshell.hcsi.cc/sitemap.xml" in robots
+    assert "testnb.me" not in html + robots + "\\n".join(sitemap_urls)
     print(f"Verified {parser.element_count} HTML elements, {len(parser.local_assets)} local assets, "
           f"{len(parser.translations | parser.alt_translations)} bilingual translations.")
 
