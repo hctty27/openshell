@@ -1,6 +1,6 @@
 # OpenShell Website
 
-Cloudflare Pages project: [openshell-site](https://openshell-site.pages.dev/) (GitHub-connected, `main` branch). Custom-domain cutover is managed separately after the Pages site is verified.
+Cloudflare Pages project: [openshell-site](https://openshell-site.pages.dev/) (GitHub-connected, `main` branch). Production custom domain: `openshell.hcsi.cc`.
 
 独立的 OpenShell 官网源码（纯 HTML / CSS / JavaScript），部署到 Cloudflare Pages。它不依赖桌面客户端的 React、Wails、Go 或构建流程。
 
@@ -36,7 +36,7 @@ node --check website/app.js
 
 4. 在 Pages 项目中设置 **Build watch paths**：监听 `website/*` 与 `website/**/*`，避免每次 SSH 客户端代码提交都重新部署网站。产品截图通过 `raw.githubusercontent.com` 直接加载，截图文件更新不需要重新构建 Pages。
 5. 首次使用 Cloudflare 生成的 `*.pages.dev` 地址预览，确认样式、移动端、语言切换和下载入口。
-6. 在 **Custom domains** 中添加 `openshell.testnb.me`，按 Cloudflare 的提示迁移现有 DNS 指向。先确认当前官网的原有源站可回滚，再切换流量；不要在未验证 Pages 项目之前直接删除现有 DNS。
+6. 在 **Custom domains** 中添加 `openshell.hcsi.cc`，按 Cloudflare 的提示迁移现有 DNS 指向。先确认当前官网的原有源站可回滚，再切换流量；不要在未验证 Pages 项目之前直接删除现有 DNS。
 
 注意：仓库代码推送本身**不会**创建你的 Cloudflare Pages 项目，也不会改变 DNS；这两项需要在 Cloudflare 账户中操作。
 
