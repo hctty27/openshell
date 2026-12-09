@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f6f2">
+  <meta name="theme-color" content="#07080a">
   <meta name="description" content="OpenShell — 免费开源的 Windows SSH 工作空间，集成多会话终端、SFTP 文件管理、Rust 原生 ZMODEM 与可选 AI 助手。">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="dark">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="OpenShell">
   <meta property="og:title" content="OpenShell — Windows SSH 工作空间">
@@ -39,6 +39,7 @@
   </script>
   <link rel="canonical" href="https://openshell.hcsi.cc/">
   <link rel="icon" href="./assets/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./design-tokens.css">
   <link rel="stylesheet" href="./styles.css">
   <title>OpenShell — Windows SSH 工作空间</title>
   <script defer src="./app.js"></script>
@@ -69,8 +70,6 @@
 
   <main id="main">
     <section class="hero section">
-      <div class="hero-glow hero-glow-one" aria-hidden="true"></div>
-      <div class="hero-glow hero-glow-two" aria-hidden="true"></div>
       <div class="container hero-content">
         <a class="hero-tag" href="https://github.com/hctty27/openshell/releases/latest" target="_blank" rel="noopener noreferrer">
           <span class="live-dot" aria-hidden="true"></span>
@@ -97,7 +96,6 @@
         </div>
 
         <div class="app-stage" id="preview">
-          <div class="stage-halo" aria-hidden="true"></div>
           <div class="app-window">
             <div class="app-window-top">
               <div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -118,11 +116,10 @@
           <p data-i18n="featuresIntro">从多服务器终端到远程文件传输，再到 AI 辅助操作，让日常运维保持连贯。</p>
         </div>
         <div class="features-grid">
-          <article class="feature-card feature-card-primary">
+          <article class="feature-card">
             <span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 10 3 3-3 3m6 0h4"/></svg></span>
             <h3 data-i18n="f1Title">多会话 SSH 终端</h3>
             <p data-i18n="f1Text">标签管理、左右与上下分屏、断线重连，让多台服务器始终有序。</p>
-            <div class="feature-visual terminal-visual"><img src="https://raw.githubusercontent.com/hctty27/openshell/main/docs/screenshots/02-split-terminals.png" width="1600" height="900" alt="SSH split terminals" data-i18n-alt="screenshotSplitAlt" loading="lazy" decoding="async"></div>
           </article>
           <article class="feature-card">
             <span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h7l2 2h7v10H4z"/><path d="M4 7V5h7l2 2"/></svg></span>
@@ -137,7 +134,7 @@
           <article class="feature-card">
             <span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h10M5 18h14"/><path d="m17 9 3 3-3 3"/></svg></span>
             <h3 data-i18n="f4Title">Rust 原生 ZMODEM</h3>
-            <p data-i18n="f4Text">Windows 使用 Rust 原生 sidecar 处理 rz/sz；远端安装 trzsz 后也可使用 trz/tsz。</p>
+            <p data-i18n="f4Text">使用 Rust 原生引擎处理单文件 rz/sz 传输，支持经确认的 rz -y 覆盖上传。</p>
           </article>
           <article class="feature-card">
             <span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 18v-6m-3 3 3-3 3 3"/></svg></span>
@@ -157,33 +154,39 @@
       <div class="container">
         <div class="section-heading centered">
           <div class="eyebrow" data-i18n="screenshotsEyebrow">REAL PRODUCT SCREENS</div>
-          <h2 data-i18n="screenshotsHeading">See OpenShell in action.</h2>
-          <p data-i18n="screenshotsIntro">Explore real screenshots from the Windows application—not concept renders or mock interfaces.</p>
+          <h2 data-i18n="screenshotsHeading">看看 OpenShell 如何工作。</h2>
+          <p data-i18n="screenshotsIntro">真实 Windows 客户端截图，不是概念图或模拟界面。</p>
         </div>
         <div class="screenshots-grid">
+          <figure class="screenshot-card screenshot-card-featured">
+            <a class="screenshot-image-link" href="https://raw.githubusercontent.com/hctty27/openshell/main/docs/screenshots/02-split-terminals.png" target="_blank" rel="noopener noreferrer">
+              <img src="https://raw.githubusercontent.com/hctty27/openshell/main/docs/screenshots/02-split-terminals.png" width="1600" height="900" alt="SSH 多会话分屏" data-i18n-alt="screenshotSplitAlt" loading="lazy" decoding="async">
+            </a>
+            <figcaption><strong data-i18n="screenshotSplitTitle">SSH 多会话分屏</strong><span data-i18n="screenshotSplitDesc">同时查看和管理多台服务器的 SSH 会话。</span></figcaption>
+          </figure>
           <figure class="screenshot-card">
             <a class="screenshot-image-link" href="https://raw.githubusercontent.com/hctty27/openshell/main/docs/screenshots/03-ai-assistant.png" target="_blank" rel="noopener noreferrer">
               <img src="https://raw.githubusercontent.com/hctty27/openshell/main/docs/screenshots/03-ai-assistant.png" width="1600" height="900" alt="Global AI assistant" data-i18n-alt="screenshotAssistantAlt" loading="lazy" decoding="async">
             </a>
-            <figcaption><strong data-i18n="screenshotAssistantTitle">Global AI assistant</strong><span data-i18n="screenshotAssistantDesc">Work with selected SSH sessions from a dedicated assistant panel.</span></figcaption>
+            <figcaption><strong data-i18n="screenshotAssistantTitle">全局 AI 助手</strong><span data-i18n="screenshotAssistantDesc">在独立助手面板中选择 SSH 会话并处理任务。</span></figcaption>
           </figure>
           <figure class="screenshot-card">
             <a class="screenshot-image-link" href="https://raw.githubusercontent.com/hctty27/openshell/main/docs/screenshots/04-sftp-file-manager.png" target="_blank" rel="noopener noreferrer">
               <img src="https://raw.githubusercontent.com/hctty27/openshell/main/docs/screenshots/04-sftp-file-manager.png" width="1600" height="900" alt="SFTP file manager" data-i18n-alt="screenshotSftpAlt" loading="lazy" decoding="async">
             </a>
-            <figcaption><strong data-i18n="screenshotSftpTitle">SFTP file manager</strong><span data-i18n="screenshotSftpDesc">Browse local and remote files and manage transfers side by side.</span></figcaption>
+            <figcaption><strong data-i18n="screenshotSftpTitle">SFTP 文件管理</strong><span data-i18n="screenshotSftpDesc">并排浏览本地与远程文件，统一管理传输任务。</span></figcaption>
           </figure>
           <figure class="screenshot-card">
             <a class="screenshot-image-link" href="https://raw.githubusercontent.com/hctty27/openshell/main/docs/screenshots/05-native-zmodem-transfer.png" target="_blank" rel="noopener noreferrer">
               <img src="https://raw.githubusercontent.com/hctty27/openshell/main/docs/screenshots/05-native-zmodem-transfer.png" width="1600" height="900" alt="Native Rust ZMODEM transfer" data-i18n-alt="screenshotZmodemAlt" loading="lazy" decoding="async">
             </a>
-            <figcaption><strong data-i18n="screenshotZmodemTitle">Native Rust ZMODEM</strong><span data-i18n="screenshotZmodemDesc">Multi-file rz/sz transfers with per-file and overall progress.</span></figcaption>
+            <figcaption><strong data-i18n="screenshotZmodemTitle">Rust 原生 ZMODEM</strong><span data-i18n="screenshotZmodemDesc">原生单文件 rz/sz 传输与进度显示。</span></figcaption>
           </figure>
           <figure class="screenshot-card">
             <a class="screenshot-image-link" href="https://raw.githubusercontent.com/hctty27/openshell/main/docs/screenshots/06-terminal-ai-database.png" target="_blank" rel="noopener noreferrer">
               <img src="https://raw.githubusercontent.com/hctty27/openshell/main/docs/screenshots/06-terminal-ai-database.png" width="1600" height="900" alt="Terminal AI with MySQL" data-i18n-alt="screenshotTerminalAiAlt" loading="lazy" decoding="async">
             </a>
-            <figcaption><strong data-i18n="screenshotTerminalAiTitle">Terminal AI + MySQL</strong><span data-i18n="screenshotTerminalAiDesc">Use AI assistance in the active SSH terminal and database CLI.</span></figcaption>
+            <figcaption><strong data-i18n="screenshotTerminalAiTitle">Terminal AI + MySQL</strong><span data-i18n="screenshotTerminalAiDesc">在当前 SSH 终端和数据库 CLI 中使用 AI 辅助操作。</span></figcaption>
           </figure>
         </div>
       </div>
