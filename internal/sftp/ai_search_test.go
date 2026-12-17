@@ -39,3 +39,31 @@ func TestAISearchBoundedAndNoSymlinkTraversal(t *testing.T) {
 	ctx,cancel:=context.WithCancel(context.Background());cancel()
 	if _,err=m.AISearch(ctx,ref,root,"needle",false,allowed);!errors.Is(err,context.Canceled){t.Fatalf("cancelled search: %v",err)}
 }
+
+func TestSFTPContextCancellationAndLargeSearchRead(t *testing.T) {
+	m, ref := advancedManager(t)
+	root := t.TempDir()
+	largePath := filepath.Join(root, "big.log")
+	content := strings.Repeat("alpha beta gamma\n", 4000) + "needle_over_32k\n"
+	if err := os.WriteFile(largePath, []byte(content), 0600); err != nil { t.Fatal(err) }
+
+	doc, err := m.ReadRemoteText(ref, largePath)
+	if err != nil { t.Fatal(err) }
+
+	res, err := m.AISearch(context.Background(), ref, root, "needle_over_32k", true, func(string) bool { return true })
+	if err != nil || len(res.Matches) != 1 || res.Matches[0].Path != largePath {
+		t.Fatalf("expected >32 KiB search match, got %#v err=%v", res, err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := m.ListContext(ctx, ref, "remote", root); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected canceled ListContext, got %v", err)
+	}
+	if _, _, err := m.AIResolveRemotePathContext(ctx, ref, largePath); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected canceled AIResolveRemotePathContext, got %v", err)
+	}
+	if _, err := m.SaveRemoteTextContext(ctx, ref, largePath, doc.Revision, content+"x"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected canceled SaveRemoteTextContext, got %v", err)
+	}
+}

@@ -103,3 +103,28 @@ func TestAIProcessSnapshotResultPreservesUncertainStates(t *testing.T) {
 		if result.Status != tc.want { t.Fatalf("%s => %s, want %s", tc.state, result.Status, tc.want) }
 	}
 }
+
+func TestExecuteAIProcessOutputIncludesLogsAndOffsets(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m := newAIProcessManager()
+	ref := domain.ConnectionRef{TabID: "tab", SessionID: "session", Generation: 1}
+	p, f := startFakeAIProcess(t, ctx, m, ref)
+	if _, err := f.writer.Write([]byte("build failed: undefined foo\n")); err != nil {
+		t.Fatal(err)
+	}
+	res := executeAIProcessOutput(nil, ctx, aiToolExecutionContext{
+		ref:       ref,
+		processes: m,
+		args:      aiToolArguments{ProcessID: p.id, Offset: 0},
+	})
+	if res.Status != "success" {
+		t.Fatalf("status = %q, output = %q", res.Status, res.Output)
+	}
+	if !strings.Contains(res.Output, `"output":"build failed: undefined foo\n"`) ||
+		!strings.Contains(res.Output, `"next_offset":28`) ||
+		!strings.Contains(res.Output, `"dropped_bytes":0`) {
+		t.Fatalf("executeAIProcessOutput missing logs or offsets: %s", res.Output)
+	}
+	f.wait <- nil
+}

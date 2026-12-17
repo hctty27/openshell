@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hctty27/openshell/internal/domain"
 	"github.com/hctty27/openshell/internal/store"
 )
 
@@ -142,5 +143,55 @@ func TestAIProcessToolsOnlyAdvertisedForIndependentExecution(t *testing.T) {
 		def, ok := registry.lookup(name)
 		if !ok || def.execute == nil || def.approval == nil { t.Fatalf("missing wiring for %s",name) }
 		if i >= 4 && i < 9 && (!def.independentOnly || def.presentation.TitleKey == "") { t.Fatalf("invalid process definition: %s",name) }
+	}
+}
+
+func TestAIToolRegistryHidesSFTPToolsWhenDisabled(t *testing.T) {
+	registry := newAIToolRegistry()
+	specs := registry.specs(aiToolSpecContext{language: "en", terminalMode: true, disableSFTP: true})
+	if len(specs) != 1 {
+		t.Fatalf("expected only ssh_exec when terminal+disableSFTP, got %d tools", len(specs))
+	}
+	fn := specs[0]["function"].(map[string]any)
+	if fn["name"] != "ssh_exec" {
+		t.Fatalf("unexpected tool when SFTP disabled: %v", fn["name"])
+	}
+}
+
+func TestAIApprovalPayloadIncludesTargetDiffAndPreview(t *testing.T) {
+	app := &App{}
+	editPayload := app.aiApprovalPayload(
+		"task-1",
+		"approval-1",
+		"sftp_edit: /etc/nginx/nginx.conf",
+		aiToolArguments{OldText: "worker_processes 1;", NewText: "worker_processes auto;", Reason: "tune workers"},
+		domain.ConnectionRef{TabID: "tab-1"},
+		aiApprovalPolicy{Policy: "write"},
+		"sftp_edit",
+		"call-1",
+	)
+	diff, ok := editPayload["diff"].(map[string]string)
+	if !ok || diff["old"] != "worker_processes 1;" || diff["new"] != "worker_processes auto;" {
+		t.Fatalf("unexpected edit diff payload: %#v", editPayload["diff"])
+	}
+	if _, hasPreview := editPayload["contentPreview"]; hasPreview {
+		t.Fatalf("did not expect contentPreview on sftp_edit")
+	}
+
+	writePayload := app.aiApprovalPayload(
+		"task-2",
+		"approval-2",
+		"sftp_write: /tmp/app.env",
+		aiToolArguments{Content: "PORT=8080\n", Reason: "update config"},
+		domain.ConnectionRef{TabID: "tab-2"},
+		aiApprovalPolicy{Policy: "write"},
+		"sftp_write",
+		"call-2",
+	)
+	if writePayload["contentPreview"] != "PORT=8080\n" {
+		t.Fatalf("unexpected contentPreview payload: %#v", writePayload["contentPreview"])
+	}
+	if _, hasDiff := writePayload["diff"]; hasDiff {
+		t.Fatalf("did not expect diff on sftp_write")
 	}
 }

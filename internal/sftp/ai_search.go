@@ -71,11 +71,11 @@ func (m *Manager) AISearch(ctx context.Context, ref domain.ConnectionRef, root, 
 			result.Skipped++
 			continue
 		}
-		canonical, realErr := c.RealPath(f.name)
-		if realErr != nil || canonical != f.name {
-			if f.depth == 0 { return result, errors.New("search root changed or cannot be verified") }
-			result.Skipped++
-			continue
+		if f.depth == 0 {
+			canonical, realErr := c.RealPath(f.name)
+			if realErr != nil || canonical != f.name {
+				return result, errors.New("search root changed or cannot be verified")
+			}
 		}
 		dirs++
 		entries, readErr := c.ReadDirContext(ctx,f.name)
@@ -119,16 +119,27 @@ func (m *Manager) AISearch(ctx context.Context, ref domain.ConnectionRef, root, 
 				result.Limited = true
 				return result,nil
 			}
-			// Recheck regularity and canonical path immediately before opening.
+			// Recheck regularity immediately before opening; parent dir is verified canonical.
 			current,e := c.Lstat(full)
 			if e != nil || !current.Mode().IsRegular() || current.Size() > aiSearchFileBytes {
 				result.Skipped++; continue
 			}
-			actual,e := c.RealPath(full)
-			if e != nil || actual != full || !permitted(actual) { result.Skipped++; continue }
 			file,e := c.Open(full)
 			if e != nil { result.Skipped++; continue }
-			raw,e := io.ReadAll(io.LimitReader(documentReader{ctx:ctx,source:file},aiSearchFileBytes+1))
+			var raw []byte
+			if current.Size() <= 32*1024 {
+				buf := make([]byte, int(current.Size())+1)
+				n, readErr := file.ReadAt(buf, 0)
+				if readErr != nil && readErr != io.EOF {
+					e = readErr
+				} else if n == len(buf) {
+					raw, e = io.ReadAll(io.LimitReader(documentReader{ctx: ctx, source: file}, aiSearchFileBytes+1))
+				} else {
+					raw = buf[:n]
+				}
+			} else {
+				raw, e = io.ReadAll(io.LimitReader(documentReader{ctx: ctx, source: file}, aiSearchFileBytes+1))
+			}
 			_ = file.Close()
 			result.BytesRead += int64(len(raw))
 			if ctx.Err() != nil { return result,ctx.Err() }

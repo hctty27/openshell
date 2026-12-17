@@ -44,6 +44,7 @@ type aiToolSpecContext struct {
 	language          string
 	terminalMode      bool
 	terminalProgram   string
+	disableSFTP       bool
 }
 
 type aiToolPolicyContext struct {
@@ -72,6 +73,7 @@ type aiToolDefinition struct {
 	transferDirection string
 	mutationOperation string
 	independentOnly bool
+	sftpTool        bool
 	name                         string
 	description                  func(aiToolSpecContext) string
 	parameters                   func(language string) map[string]any
@@ -127,6 +129,7 @@ func newAIToolRegistry() *aiToolRegistry {
 		},
 		{
 			name: "sftp_list",
+			sftpTool: true,
 			description: func(input aiToolSpecContext) string {
 				return aiPromptText(input.language, "List a directory on the authorized server", "列出授权服务器的远程目录")
 			},
@@ -142,6 +145,7 @@ func newAIToolRegistry() *aiToolRegistry {
 		},
 		{
 			name: "sftp_read",
+			sftpTool: true,
 			description: func(input aiToolSpecContext) string {
 				return aiPromptText(input.language, "Read a remote UTF-8 file and its revision; always read before writing", "读取授权服务器上的 UTF-8 文本文件并返回修订版本；修改文件前先读取")
 			},
@@ -157,6 +161,7 @@ func newAIToolRegistry() *aiToolRegistry {
 		},
 		{
 			name: "sftp_write",
+			sftpTool: true,
 			description: func(input aiToolSpecContext) string {
 				return aiPromptText(input.language, "Write remote UTF-8 text with optimistic revision checking; request approval when needed", "使用乐观锁版本号保存远程 UTF-8 文本；自动审查模式下由模型决定是否申请确认")
 			},
@@ -258,6 +263,7 @@ func (r *aiToolRegistry) specs(input aiToolSpecContext) []map[string]any {
 	specs := make([]map[string]any, 0, len(r.ordered))
 	for _, definition := range r.ordered {
 		if definition.independentOnly && input.terminalMode { continue }
+		if definition.sftpTool && input.disableSFTP { continue }
 		specs = append(specs, map[string]any{
 			"type": "function",
 			"function": map[string]any{
@@ -298,6 +304,9 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 	}
 
 	if definition.independentOnly && terminalLease != nil { return aiToolFailed("This tool requires independent SSH execution") }
+	if definition.sftpTool && terminalLease != nil && a.ssh != nil && a.ssh.IsJumpServer(terminalLease.Ref()) {
+		return aiToolFailed("SFTP tools are unavailable on JumpServer asset sessions; use ssh_exec in the visible terminal.")
+	}
 	var args aiToolArguments
 	if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
 		return aiToolFailed("invalid tool arguments: " + err.Error())
@@ -325,17 +334,22 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 		if workingDirectory, found := aiShellWorkingDirectory(command); found {
 			if a.sftp == nil {
 				workingDirectoryNeedsApproval = true
-			} else if canonical, linked, err := a.sftp.AIResolveRemotePath(ref, workingDirectory); err != nil {
-				workingDirectoryNeedsApproval = true
 			} else {
-				workingDirectoryNeedsApproval = linked
-				if rewritten, found := aiShellReplaceWorkingDirectory(command, canonical); found {
-					command = rewritten
-					if canonical != workingDirectory {
-						workingDirectoryNote = " (resolved directory: " + canonical + ")"
-					}
-				} else {
+				resolveCtx, resolveCancel := context.WithTimeout(ctx, 45*time.Second)
+				canonical, linked, err := a.sftp.AIResolveRemotePathContext(resolveCtx, ref, workingDirectory)
+				resolveCancel()
+				if err != nil {
 					workingDirectoryNeedsApproval = true
+				} else {
+					workingDirectoryNeedsApproval = linked
+					if rewritten, found := aiShellReplaceWorkingDirectory(command, canonical); found {
+						command = rewritten
+						if canonical != workingDirectory {
+							workingDirectoryNote = " (resolved directory: " + canonical + ")"
+						}
+					} else {
+						workingDirectoryNeedsApproval = true
+					}
 				}
 			}
 		}
@@ -367,8 +381,10 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 		if a.sftp == nil {
 			return aiToolFailed("SFTP is unavailable for this connection")
 		}
+		resolveCtx, resolveCancel := context.WithTimeout(ctx, 45*time.Second)
 		var err error
-		canonicalPath, sftpLinked, err = a.sftp.AIResolveRemotePath(ref, args.Path)
+		canonicalPath, sftpLinked, err = a.sftp.AIResolveRemotePathContext(resolveCtx, ref, args.Path)
+		resolveCancel()
 		if err != nil {
 			return aiToolFailed("Cannot verify AI SFTP path: " + err.Error())
 		}
@@ -417,11 +433,7 @@ func (a *App) executeAIToolWithRegistry(registry *aiToolRegistry, ctx context.Co
 			delete(a.aiApprovals, approvalID)
 			a.aiMu.Unlock()
 		}()
-		a.emit("ai:approval", map[string]any{
-			"taskId": taskID, "approvalId": approvalID, "command": summary,
-			"reason": args.Reason, "tabId": ref.TabID, "policy": policy.Policy,
-			"tool": call.Function.Name, "callId": call.ID,
-		})
+		a.emit("ai:approval", a.aiApprovalPayload(taskID, approvalID, summary, args, ref, policy, call.Function.Name, call.ID))
 		select {
 		case approved := <-ch:
 			if !approved {
@@ -465,8 +477,8 @@ func executeAICommandTool(a *App, ctx context.Context, input aiToolExecutionCont
 	return a.executeAICommand(ctx, input.ref, input.args.Command)
 }
 
-func executeSFTPListTool(a *App, _ context.Context, input aiToolExecutionContext) aiToolResult {
-	entries, err := a.SFTPList(input.ref, "remote", input.canonicalPath)
+func executeSFTPListTool(a *App, ctx context.Context, input aiToolExecutionContext) aiToolResult {
+	entries, err := a.sftp.ListContext(ctx, input.ref, "remote", input.canonicalPath)
 	if err != nil {
 		return aiToolFailed(err.Error())
 	}
@@ -477,8 +489,8 @@ func executeSFTPListTool(a *App, _ context.Context, input aiToolExecutionContext
 	return aiToolResult{Output: truncateAIOutput(string(data), 65536), Status: "success"}
 }
 
-func executeSFTPReadTool(a *App, _ context.Context, input aiToolExecutionContext) aiToolResult {
-	document, err := a.SFTPReadRemoteText(input.ref, input.canonicalPath)
+func executeSFTPReadTool(a *App, ctx context.Context, input aiToolExecutionContext) aiToolResult {
+	document, err := a.sftp.ReadRemoteTextContext(ctx, input.ref, input.canonicalPath, nil)
 	if err != nil {
 		return aiToolFailed(err.Error())
 	}
@@ -489,16 +501,47 @@ func executeSFTPReadTool(a *App, _ context.Context, input aiToolExecutionContext
 	return aiToolResult{Output: string(data), Status: "success"}
 }
 
-func executeSFTPWriteTool(a *App, _ context.Context, input aiToolExecutionContext) aiToolResult {
+func executeSFTPWriteTool(a *App, ctx context.Context, input aiToolExecutionContext) aiToolResult {
 	if len(input.args.Content) > 65536 {
 		return aiToolFailed("AI write content exceeds 64 KiB")
 	}
 	if input.args.Revision == "" {
 		return aiToolFailed("missing file revision; call sftp_read first")
 	}
-	document, err := a.SFTPSaveRemoteText(input.ref, input.canonicalPath, input.args.Revision, input.args.Content)
+	document, err := a.sftp.SaveRemoteTextContext(ctx, input.ref, input.canonicalPath, input.args.Revision, input.args.Content)
 	if err != nil {
 		return aiToolFailed(err.Error())
 	}
 	return aiToolResult{Output: fmt.Sprintf("saved, revision=%s", document.Revision), Status: "success"}
+}
+
+func (a *App) aiApprovalPayload(taskID, approvalID, summary string, args aiToolArguments, ref domain.ConnectionRef, policy aiApprovalPolicy, toolName, callID string) map[string]any {
+	payload := map[string]any{
+		"taskId":     taskID,
+		"approvalId": approvalID,
+		"command":    summary,
+		"reason":     args.Reason,
+		"tabId":      ref.TabID,
+		"policy":     policy.Policy,
+		"tool":       toolName,
+		"callId":     callID,
+	}
+	if a != nil && a.ssh != nil {
+		if s, err := a.ssh.ConnectedSession(ref); err == nil {
+			if s.Name != "" {
+				payload["targetName"] = fmt.Sprintf("%s (%s@%s)", s.Name, s.Username, s.Host)
+			} else if s.Username != "" || s.Host != "" {
+				payload["targetName"] = fmt.Sprintf("%s@%s", s.Username, s.Host)
+			}
+		}
+	}
+	if toolName == "sftp_edit" {
+		payload["diff"] = map[string]string{
+			"old": truncateAIRunes(args.OldText, 1200),
+			"new": truncateAIRunes(args.NewText, 1200),
+		}
+	} else if (toolName == "sftp_write" || toolName == "sftp_create_file") && args.Content != "" {
+		payload["contentPreview"] = truncateAIRunes(args.Content, 1600)
+	}
+	return payload
 }

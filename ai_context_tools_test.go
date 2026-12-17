@@ -67,3 +67,18 @@ func TestAICompactToolOutputKeepsShortResultsAndUTF8(t *testing.T){
 	got:=aiToolPreview(long,513)
 	if !utf8.ValidString(got)||len(got)>513||!strings.HasSuffix(got,"last line"){t.Fatalf("bad UTF-8 preview: %q",got)}
 }
+
+func TestAIContextRetainsFourKiBOlderToolOutput(t *testing.T) {
+	older := strings.Repeat("A", 4096)
+	c := store.AIConversation{Messages: []store.AIMessage{
+		{Role: "user", Content: "check"},
+		{Role: "assistant", ToolCalls: []store.AIToolCall{{ID: "c1", Function: store.AIFunction{Name: "ssh_exec"}}}},
+		{Role: "tool", ToolCallID: "c1", Content: older, Status: "success"},
+		{Role: "assistant", ToolCalls: []store.AIToolCall{{ID: "c2", Function: store.AIFunction{Name: "ssh_exec"}}}},
+		{Role: "tool", ToolCallID: "c2", Content: "latest", Status: "success"},
+	}}
+	prepared := aiPreparedMessages(c, "sys", 0, false)
+	if !strings.Contains(prepared[3].Content, older) {
+		t.Fatalf("expected 4 KiB older tool output to be preserved under 6 KiB budget, got len=%d", len(prepared[3].Content))
+	}
+}

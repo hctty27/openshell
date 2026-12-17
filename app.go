@@ -149,6 +149,7 @@ func newApp(path string, secrets domain.SecretStore, emit sshclient.EmitFunc) (*
 			if ref, ok := payload.(domain.ConnectionRef); ok {
 				if a.sftp != nil { a.sftp.CancelConnection(ref) }
 				if a.nativeZmodem != nil { a.nativeZmodem.CancelConnection(ref) }
+				a.cancelAITasksForRef(ref)
 			}
 		}
 		a.emit(name, payload)
@@ -833,6 +834,7 @@ func (a *App) Disconnect(ref domain.ConnectionRef) error {
 	a.connectEpoch[ref.TabID]++
 	a.deleteTransientLocked("connection:"+ref.TabID+":"+ref.SessionID)
 	a.mu.Unlock()
+	a.cancelAITasksForRef(ref)
 	a.sftp.CancelTab(ref.TabID)
 	a.ssh.CancelTab(ref.TabID)
 	a.emit("ssh:disconnected", ref)
@@ -846,6 +848,7 @@ func (a *App) CloseTab(tabID string) error {
 	delete(a.tabRefs, tabID)
 	a.connectEpoch[tabID]++
 	a.mu.Unlock()
+	a.cancelAITasksForTab(tabID)
 	a.sftp.CancelTab(tabID)
 	a.ssh.CancelTab(tabID)
 	return nil

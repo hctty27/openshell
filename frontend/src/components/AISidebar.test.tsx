@@ -277,7 +277,7 @@ test("multi-session summary stays compact and selection retains exact targets", 
   fireEvent.click(selector);
   const choices = screen.getAllByRole("checkbox");
   expect(choices).toHaveLength(3);
-  expect((choices[0] as HTMLInputElement).disabled).toBe(true);
+  expect((choices[0] as HTMLInputElement).disabled).toBe(false);
   expect(choices[0].closest("label")?.textContent).toBe("hk");
   expect(screen.getByRole("checkbox", { name: "hk" })).toBeTruthy();
 
@@ -296,6 +296,13 @@ test("multi-session summary stays compact and selection retains exact targets", 
   expect((choices[0] as HTMLInputElement).checked).toBe(true);
   expect((choices[1] as HTMLInputElement).checked).toBe(false);
   expect((choices[2] as HTMLInputElement).checked).toBe(true);
+
+  fireEvent.click(choices[0]);
+  expect((choices[0] as HTMLInputElement).checked).toBe(false);
+  expect(selector.textContent).toContain("另一台名称很长的服务器二号");
+
+  fireEvent.click(choices[2]);
+  expect(selector.textContent).toContain("未选择会话");
 });
 
 test("new conversation stays a draft until its first message is submitted", async () => {
@@ -535,4 +542,262 @@ test("approval buttons prevent duplicate submissions and retain the request on e
   fireEvent.click(screen.getByRole("button", {name: "拒绝"}));
   await waitFor(() => expect(screen.queryByText("docker restart demo")).toBeNull());
   expect(api.AIApprove).toHaveBeenLastCalledWith("approval-1", false);
+});
+
+test("buffers early reasoning, delta, and terminal state events arriving before AIStart resolves", async () => {
+  vi.mocked(api.AIProviders).mockResolvedValue([{
+    id: "p1", name: "provider", baseUrl: "https://example.test/v1", hasKey: true,
+    models: [{ id: "test", name: "test" }],
+  }]);
+
+  let resolveStart!: (res: { taskId: string; conversationId: string }) => void;
+  vi.mocked(api.AIStart).mockImplementationOnce(() => new Promise(resolve => { resolveStart = resolve; }));
+  await act(async () => render(<AISidebar tabs={[connectedTab]} active={connectedTab}
+    pinned isOpen onTogglePin={vi.fn()} />));
+  fireEvent.change(screen.getByPlaceholderText("描述需要 AI 执行的任务..."), { target: { value: "检查环境" } });
+  fireEvent.click(screen.getByRole("button", { name: "发送" }));
+  await waitFor(() => expect(api.AIStart).toHaveBeenCalledTimes(1));
+
+  act(() => {
+    events.get("ai:reasoning")?.({ taskId: "early-1", text: "analyzing host" });
+    events.get("ai:delta")?.({ taskId: "early-1", text: "early output" });
+  });
+  await act(async () => resolveStart({ taskId: "early-1", conversationId: "conv-early-1" }));
+  await waitFor(() => expect(screen.getByText("analyzing host")).toBeTruthy());
+  expect(screen.getByText("early output")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "停止任务" })).toBeTruthy();
+  act(() => events.get("ai:state")?.({ taskId: "early-1", status: "completed", detail: "" }));
+  cleanup();
+
+  let resolveFailStart!: (res: { taskId: string; conversationId: string }) => void;
+  vi.mocked(api.AIStart).mockImplementationOnce(() => new Promise(resolve => { resolveFailStart = resolve; }));
+  await act(async () => render(<AISidebar tabs={[connectedTab]} active={connectedTab}
+    pinned isOpen onTogglePin={vi.fn()} />));
+  fireEvent.change(screen.getByPlaceholderText("描述需要 AI 执行的任务..."), { target: { value: "快速失败" } });
+  fireEvent.click(screen.getByRole("button", { name: "发送" }));
+  await waitFor(() => expect(api.AIStart).toHaveBeenCalledTimes(2));
+
+  act(() => {
+    events.get("ai:state")?.({ taskId: "early-fail", status: "failed", detail: "upstream 502" });
+  });
+  await act(async () => resolveFailStart({ taskId: "early-fail", conversationId: "conv-early-2" }));
+  await waitFor(() => expect(screen.getByText("upstream 502")).toBeTruthy());
+  expect(screen.queryByRole("button", { name: "停止任务" })).toBeNull();
+});
+
+test("disables history and new buttons and avoids error class on Running while submitting", async () => {
+  vi.mocked(api.AIProviders).mockResolvedValueOnce([{
+    id: "p1", name: "provider", baseUrl: "https://example.test/v1", hasKey: true,
+    models: [{ id: "test", name: "test" }],
+  }]);
+  let resolveStart!: (res: { taskId: string; conversationId: string }) => void;
+  vi.mocked(api.AIStart).mockImplementationOnce(() => new Promise(resolve => { resolveStart = resolve; }));
+
+  await act(async () => render(<AISidebar tabs={[connectedTab]} active={connectedTab}
+    pinned isOpen onTogglePin={vi.fn()} />));
+  fireEvent.change(screen.getByPlaceholderText("描述需要 AI 执行的任务..."), { target: { value: "检查负载" } });
+  fireEvent.click(screen.getByRole("button", { name: "发送" }));
+
+  const historyBtn = screen.getByRole("button", { name: "全局对话记录" }) as HTMLButtonElement;
+  const newBtn = screen.getByRole("button", { name: "新对话" }) as HTMLButtonElement;
+  await waitFor(() => expect(historyBtn.disabled).toBe(true));
+  expect(newBtn.disabled).toBe(true);
+  const statusEl = document.querySelector(".ai-status");
+  expect(statusEl?.textContent).toContain("正在执行");
+  expect(statusEl?.classList.contains("ai-status--error")).toBe(false);
+
+  await act(async () => resolveStart({ taskId: "task-busy", conversationId: "conv-busy" }));
+  expect(historyBtn.disabled).toBe(true);
+  expect(newBtn.disabled).toBe(true);
+
+  act(() => events.get("ai:state")?.({ taskId: "task-busy", status: "completed", detail: "" }));
+  await waitFor(() => expect(historyBtn.disabled).toBe(false));
+  expect(newBtn.disabled).toBe(false);
+});
+
+test("global AI locks Turn 1 target when switching active terminal tabs", async () => {
+  const tabB: Tab = {
+    ...connectedTab,
+    id: "tab-b",
+    session: { ...connectedTab.session, id: "prod-b", name: "prod-b", host: "b.example.test" },
+    ref: { tabId: "tab-b", sessionId: "prod-b", generation: 1 },
+  };
+  vi.mocked(api.AIProviders).mockResolvedValue([{
+    id: "p1", name: "provider", baseUrl: "https://example.test/v1", hasKey: true,
+    models: [{ id: "test", name: "test" }],
+  }]);
+  const props = { tabs: [connectedTab, tabB], pinned: true, isOpen: true, onTogglePin: vi.fn() };
+  let view!: ReturnType<typeof render>;
+  await act(async () => { view = render(<AISidebar {...props} active={connectedTab} />); });
+
+  fireEvent.change(screen.getByPlaceholderText("描述需要 AI 执行的任务..."), { target: { value: "检查服务器 A" } });
+  fireEvent.click(screen.getByRole("button", { name: "发送" }));
+  await waitFor(() => expect(api.AIStart).toHaveBeenLastCalledWith(expect.objectContaining({
+    targets: [connectedTab.ref],
+  })));
+
+  act(() => events.get("ai:state")?.({ taskId: "task-1", status: "completed", detail: "" }));
+  view.rerender(<AISidebar {...props} active={tabB} />);
+
+  fireEvent.change(screen.getByPlaceholderText("描述需要 AI 执行的任务..."), { target: { value: "继续检查同一台服务器" } });
+  fireEvent.click(screen.getByRole("button", { name: "发送" }));
+  await waitFor(() => expect(api.AIStart).toHaveBeenLastCalledWith(expect.objectContaining({
+    conversationId: "conversation-1",
+    targets: [connectedTab.ref],
+  })));
+});
+
+test("renders live reasoning stream, clears on ai:conversation, and localizes empty cancelled state", async () => {
+  await renderRunningAI();
+  act(() => events.get("ai:reasoning")?.({ taskId: "task-1", text: "Thinking step 1" }));
+  await waitFor(() => expect(screen.getByText("Thinking step 1")).toBeTruthy());
+  expect(screen.getByText("思考中…")).toBeTruthy();
+
+  act(() => events.get("ai:conversation")?.({
+    ...oldConversation(),
+    id: "conversation-1",
+    scope: "global",
+    messages: [{ role: "user", content: "检查日志" }, { role: "assistant", content: "已完成" }],
+  }));
+  await waitFor(() => expect(screen.queryByText("Thinking step 1")).toBeNull());
+
+  act(() => events.get("ai:state")?.({ taskId: "task-1", status: "cancelled", detail: "" }));
+  await waitFor(() => expect(screen.getByText("任务已取消")).toBeTruthy());
+});
+
+test("displays target, diff, and content preview on approval cards and notifies pending approval changes", async () => {
+  vi.mocked(api.AIProviders).mockResolvedValueOnce([{
+    id: "p1", name: "provider", baseUrl: "https://example.test/v1", hasKey: true,
+    models: [{ id: "test", name: "test" }],
+  }]);
+  const onPendingApprovalChange = vi.fn();
+  await act(async () => {
+    render(
+      <AISidebar tabs={[connectedTab]} active={connectedTab} pinned isOpen
+        onTogglePin={vi.fn()} onPendingApprovalChange={onPendingApprovalChange} />,
+    );
+  });
+  fireEvent.change(screen.getByPlaceholderText("描述需要 AI 执行的任务..."), { target: { value: "修改配置" } });
+  fireEvent.click(screen.getByRole("button", { name: "发送" }));
+  await waitFor(() => expect(api.AIStart).toHaveBeenCalled());
+
+  act(() => events.get("ai:approval")?.({
+    taskId: "task-1",
+    approvalId: "approval-1",
+    policy: "write",
+    targetName: "Prod Web (ops@10.0.0.10)",
+    tool: "sftp_edit",
+    command: "sftp_edit: /etc/nginx/nginx.conf",
+    reason: "tune workers",
+    tabId: connectedTab.id,
+    diff: { old: "worker_processes 1;", new: "worker_processes auto;" },
+  }));
+  await waitFor(() => expect(screen.getByText("目标主机：Prod Web (ops@10.0.0.10)")).toBeTruthy());
+  expect(screen.getByText("修改前")).toBeTruthy();
+  expect(screen.getByText("修改后")).toBeTruthy();
+  expect(screen.getByText("worker_processes 1;")).toBeTruthy();
+  expect(screen.getByText("worker_processes auto;")).toBeTruthy();
+  expect(onPendingApprovalChange).toHaveBeenLastCalledWith(true);
+
+  act(() => events.get("ai:approval")?.({
+    taskId: "task-1",
+    approvalId: "approval-2",
+    policy: "write",
+    targetName: "Prod Web (ops@10.0.0.10)",
+    tool: "sftp_write",
+    command: "sftp_write: /tmp/app.env",
+    reason: "write config",
+    tabId: connectedTab.id,
+    contentPreview: "PORT=8080\n",
+  }));
+  await waitFor(() => expect(screen.getByText("写入内容预览")).toBeTruthy());
+  expect(screen.getByText("PORT=8080")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "允许执行" }));
+  await waitFor(() => expect(api.AIApprove).toHaveBeenCalledWith("approval-2", true));
+  await waitFor(() => expect(onPendingApprovalChange).toHaveBeenLastCalledWith(false));
+});
+
+test("retains partial streamed response when task is cancelled", async () => {
+  await renderRunningAI();
+  act(() => events.get("ai:delta")?.({ taskId: "task-1", text: "Partial answer so far" }));
+  act(() => events.get("ai:state")?.({ taskId: "task-1", status: "cancelled", detail: "" }));
+
+  await waitFor(() => expect(screen.getByText("部分回复（任务已取消）")).toBeTruthy());
+  expect(screen.getByText("Partial answer so far")).toBeTruthy();
+  expect(screen.getByText("任务已取消")).toBeTruthy();
+});
+
+test("shows retry button on failed task and resubmits last prompt", async () => {
+  vi.mocked(api.AIStart)
+    .mockResolvedValueOnce({ taskId: "task-1", conversationId: "conversation-1" })
+    .mockResolvedValueOnce({ taskId: "task-2", conversationId: "conversation-1" });
+  await renderRunningAI();
+
+  act(() => events.get("ai:state")?.({ taskId: "task-1", status: "failed", detail: "network timeout" }));
+  const retryButton = await screen.findByRole("button", { name: "重试" });
+  expect((retryButton as HTMLButtonElement).disabled).toBe(false);
+
+  fireEvent.click(retryButton);
+  await waitFor(() => expect(api.AIStart).toHaveBeenCalledTimes(2));
+  expect(api.AIStart).toHaveBeenLastCalledWith(expect.objectContaining({ text: "检查日志" }));
+});
+
+test("splits inline streaming <think> blocks from Markdown answers", async () => {
+  await renderRunningAI();
+  act(() => {
+    events.get("ai:delta")?.({
+      taskId: "task-1",
+      text: "<think>Checking disk usage</think>\n\n## Result\n\n```bash\ndf -h\n```",
+    });
+  });
+
+  await waitFor(() => expect(screen.getByText("Checking disk usage")).toBeTruthy());
+  expect(screen.getByText("思考过程")).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 2, name: "Result" })).toBeTruthy();
+  expect(screen.getByText("df")).toBeTruthy();
+});
+
+test("shows jump-to-bottom button when scrolled up and ignores zero-height scroll resets", async () => {
+  await renderRunningAI();
+  const node = document.querySelector<HTMLElement>(".ai-messages")!;
+  let clientHeight = 300;
+  Object.defineProperties(node, {
+    scrollHeight: { configurable: true, value: 1200 },
+    clientHeight: { configurable: true, get: () => clientHeight },
+  });
+
+  node.scrollTop = 100;
+  fireEvent.scroll(node);
+  const jumpButton = await screen.findByRole("button", { name: "回到底部" });
+  fireEvent.click(jumpButton);
+
+  expect(node.scrollTop).toBe(1200);
+  expect(screen.queryByRole("button", { name: "回到底部" })).toBeNull();
+
+  // Zero-height collapse event must not disable follow-output or show jump button.
+  clientHeight = 0;
+  node.scrollTop = 0;
+  fireEvent.scroll(node);
+  expect(screen.queryByRole("button", { name: "回到底部" })).toBeNull();
+
+  clientHeight = 300;
+  act(() => events.get("ai:delta")?.({ taskId: "task-1", text: "more output" }));
+  await waitFor(() => expect(node.scrollTop).toBe(1200));
+});
+
+test("closes open AIModelPicker dropdown when AISidebar becomes hidden", async () => {
+  vi.mocked(api.AIProviders).mockResolvedValueOnce([{
+    id: "p1", name: "provider", baseUrl: "https://example.test/v1", hasKey: true,
+    models: [{ id: "test", name: "test" }],
+  }]);
+  const props = { tabs: [connectedTab], active: connectedTab, pinned: true, onTogglePin: vi.fn() };
+  let view!: ReturnType<typeof render>;
+  await act(async () => { view = render(<AISidebar {...props} isOpen />); });
+
+  fireEvent.click(screen.getByRole("combobox", { name: "选择 AI 模型" }));
+  expect(screen.getByRole("listbox")).toBeTruthy();
+
+  view.rerender(<AISidebar {...props} isOpen={false} />);
+  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
 });

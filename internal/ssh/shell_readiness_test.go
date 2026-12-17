@@ -168,3 +168,68 @@ func BenchmarkShellReadinessObserve(b *testing.B) {
 		})
 	}
 }
+
+func TestShellReadinessModernPromptsAndControlStripping(t *testing.T) {
+	accepted := []struct {
+		name  string
+		bytes []byte
+	}{
+		{"zsh percent", []byte("alice@prod-1 ~ % ")},
+		{"conda bash", []byte("(base) root@hk:~# ")},
+		{"venv prompt", []byte("(.venv) ubuntu@web:/srv$ ")},
+		{"alpine ash", []byte("alpine:/app# ")},
+		{"fish shell", []byte("ubuntu@web ~/app> ")},
+		{"oh-my-zsh", []byte("➜  ~ ")},
+		{"starship 1-line", []byte("~/app on main ❯ ")},
+		{"starship 2-line", []byte("~/app on main\r\n❯ ")},
+		{"tput sgr0 and tmux DCS", []byte("\x1bPtmux;\x1b\x1b]0;title\x07\x1b\\root@hk:~# \x1b(B")},
+	}
+	for _, tc := range accepted {
+		t.Run("accept/"+tc.name, func(t *testing.T) {
+			var state terminalShellReadiness
+			state.observe(tc.bytes)
+			state.mu.Lock()
+			state.lastOutput = time.Now().Add(-time.Second)
+			state.mu.Unlock()
+			if err := state.checkReady(); err != nil {
+				t.Fatalf("%s unexpectedly rejected: %v", tc.name, err)
+			}
+		})
+	}
+
+	// MySQL observed must prevent Fish prompt collision and bare prompts stay rejected.
+	for _, tc := range []struct {
+		name  string
+		setup func(*terminalShellReadiness)
+		bytes []byte
+	}{
+		{"bare hash", nil, []byte("some log output\r\n# ")},
+		{"bare dollar", nil, []byte("output\r\n$ ")},
+		{"starship marker after log line", nil, []byte("INFO done processing\r\n❯ ")},
+		{"jumpserver asset menu", nil, []byte("Opt> ")},
+	} {
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			var state terminalShellReadiness
+			if tc.setup != nil { tc.setup(&state) }
+			state.observe(tc.bytes)
+			state.mu.Lock()
+			state.lastOutput = time.Now().Add(-time.Second)
+			state.mu.Unlock()
+			if err := state.checkReady(); err == nil {
+				t.Fatalf("%s unexpectedly accepted", tc.name)
+			}
+		})
+	}
+
+	// Verify modern prompts recognize echoed REPL launches too.
+	for _, line := range []string{
+		"alpine:~# redis-cli",
+		"(base) root@hk:~# python3 -q",
+		"~/app ❯ psql",
+		"➜  ~ redis-cli -c",
+	} {
+		if got := replLaunchFromShellEcho(line); got == "" {
+			t.Fatalf("failed to detect REPL launch in %q", line)
+		}
+	}
+}

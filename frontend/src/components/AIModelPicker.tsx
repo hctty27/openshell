@@ -10,6 +10,7 @@ interface Props {
   providerID: string;
   modelID: string;
   disabled?: boolean;
+  panelOpen?: boolean;
   onConfigure?(): void;
   onChange(providerID: string, modelID: string): void;
 }
@@ -21,7 +22,7 @@ type ModelOption = {
   modelName: string;
 };
 
-export default function AIModelPicker({ providers, providerID, modelID, disabled, onConfigure, onChange }: Props) {
+export default function AIModelPicker({ providers, providerID, modelID, disabled, panelOpen = true, onConfigure, onChange }: Props) {
   useTranslation("ai");
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
@@ -42,6 +43,10 @@ export default function AIModelPicker({ providers, providerID, modelID, disabled
   );
   const selected = options[selectedIndex];
   const missing = Boolean(options.length && providerID && modelID && !selected);
+
+  useEffect(() => {
+    if (disabled || !panelOpen) setOpen(false);
+  }, [disabled, panelOpen]);
 
   useEffect(() => {
     if (open) setHighlighted(Math.max(0, selectedIndex));

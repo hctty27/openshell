@@ -9,7 +9,7 @@ import (
 
 // Compact model-facing copies only. Preserve the entire latest tool batch
 // under normal conditions, rather than an arbitrary last three messages.
-const aiOlderToolBytes = 1536
+const aiOlderToolBytes = 6144
 
 func aiToolPreview(s string, limit int) string {
 	if len(s) <= limit { return s }

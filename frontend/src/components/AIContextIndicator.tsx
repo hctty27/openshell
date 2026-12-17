@@ -13,13 +13,14 @@ interface Props {
   autoCompact?: boolean;
   compactThreshold?: number;
   historyOpen?: boolean;
+  panelOpen?: boolean;
   onOpen?(): void;
 }
 
 const RING_CIRCUMFERENCE = 2 * Math.PI * 8;
 
 export default function AIContextIndicator({
-  stats, loading = false, unavailable = false, compacting, disabled, disabledReason, onCompact, autoCompact = true, compactThreshold = 90, historyOpen = false, onOpen,
+  stats, loading = false, unavailable = false, compacting, disabled, disabledReason, onCompact, autoCompact = true, compactThreshold = 90, historyOpen = false, panelOpen = true, onOpen,
 }: Props) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -33,8 +34,8 @@ export default function AIContextIndicator({
   const state = percentage >= (autoCompact ? compactThreshold : 90) ? "critical" : percentage >= 70 ? "warning" : "normal";
 
   useEffect(() => {
-    if (historyOpen) setOpen(false);
-  }, [historyOpen]);
+    if (historyOpen || !panelOpen) setOpen(false);
+  }, [historyOpen, panelOpen]);
 
   useEffect(() => {
     if (!open) return;

@@ -25,7 +25,7 @@ func aiMutationDefinitions() []aiToolDefinition {
 	field:=func()map[string]any{return map[string]any{"type":"string"}}
 	tool:=func(name,operation,en,zh,title,icon string,extra map[string]any,required []string)aiToolDefinition{
 		return aiToolDefinition{
-			name:name, mutationOperation:operation,
+			name:name, mutationOperation:operation, sftpTool:true,
 			description:func(in aiToolSpecContext)string{return aiPromptText(in.language,en,zh)},
 			parameters:func(string)map[string]any{
 				fields:=map[string]any{"target":field(),"path":field(),"reason":field()}

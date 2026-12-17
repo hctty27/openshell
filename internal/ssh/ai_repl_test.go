@@ -522,3 +522,42 @@ func TestPsqlLaunchCandidateSurvivesUnclassifiedPasswordInput(t *testing.T) {
 		t.Fatalf("psql prompt was not recognized after authentication: %v", err)
 	}
 }
+
+func TestPsqlPagerSuppressionAbortedTxAndWrappedMarker(t *testing.T) {
+	_, lease, input := newAITestLease()
+	lease.program = "psql"
+	initREPLState(t, &lease.connection.readiness, "psql", "postgres=# ", "psql")
+	writes := 0
+	input.onWrite = func(p []byte) {
+		writes++
+		wire := string(p)
+		if writes == 1 && !strings.HasPrefix(wire, "\\pset pager off\r") {
+			t.Errorf("first psql write missing pager suppression: %q", wire)
+		}
+		if writes == 2 && strings.Contains(wire, "\\pset pager off") {
+			t.Errorf("second psql write repeated pager suppression: %q", wire)
+		}
+		marker := regexp.MustCompile("OPEN_SHELL_AI_REPL_[a-f0-9]+").FindString(wire)
+		var reply []byte
+		if writes == 1 {
+			// Wrapped marker + Pager notice
+			half := len(marker) / 2
+			reply = []byte("\r\nPager usage is off.\r\n " + marker[:half] + "\r\n" + marker[half:] + "\r\n(1 row)\r\npostgres=# ")
+		} else {
+			reply = []byte("\r\nSELECT '" + marker + "' AS __openshell_ai_done;\r\nERROR:  current transaction is aborted, commands ignored until end of transaction block\r\npostgres=!# ")
+		}
+		lease.connection.readiness.observe(reply)
+		lease.Observe(reply)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	out, err := lease.Run(ctx, "SELECT 1;")
+	if err != nil || strings.Contains(out, "Pager usage is off.") || !strings.Contains(out, "exit status: 0") {
+		t.Fatalf("first psql query failed: out=%q err=%v", out, err)
+	}
+	out2, err := lease.Run(ctx, "SELECT 1;")
+	if err != nil || !strings.Contains(out2, "current transaction is aborted") || !strings.Contains(out2, "exit status: 1") {
+		t.Fatalf("aborted psql transaction did not fail fast with exit status 1: out=%q err=%v", out2, err)
+	}
+	lease.Release()
+}

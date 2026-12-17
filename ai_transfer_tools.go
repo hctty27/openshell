@@ -102,7 +102,7 @@ func aiTransferApproval(in aiToolPolicyContext)aiApprovalPolicy{
 func (a *App) aiValidateTransfer(ctx context.Context,ref domain.ConnectionRef,direction,name string)error{
 	if a.sftp==nil{return errors.New("SFTP unavailable")}
 	if direction=="upload"{return a.sftp.AIValidateMutation(ctx,ref,files.AIMutation{Operation:"mkdir",Path:name})}
-	resolved,linked,err:=a.sftp.AIResolveRemotePath(ref,name)
+	resolved,linked,err:=a.sftp.AIResolveRemotePathContext(ctx,ref,name)
 	if err!=nil{return err}
 	if linked||resolved!=name{return errors.New("download requires a direct canonical remote path")}
 	_,err=files.AIDownloadName(name)
@@ -117,7 +117,7 @@ func aiTransferDefinitions()[]aiToolDefinition{
 	str:=func()map[string]any{return map[string]any{"type":"string"}}
 	integer:=func(min,max int)map[string]any{return map[string]any{"type":"integer","minimum":min,"maximum":max}}
 	makeTool:=func(name,en,zh,title,detail string,props map[string]any,required []string,execute func(*App,context.Context,aiToolExecutionContext)aiToolResult)aiToolDefinition{
-		return aiToolDefinition{name:name,description:func(in aiToolSpecContext)string{return aiPromptText(in.language,en,zh)},parameters:func(string)map[string]any{
+		return aiToolDefinition{name:name,sftpTool:true,description:func(in aiToolSpecContext)string{return aiPromptText(in.language,en,zh)},parameters:func(string)map[string]any{
 			fields:=map[string]any{"target":str()};for k,v:=range props{fields[k]=v}
 			return map[string]any{"type":"object","properties":fields,"required":append([]string{"target"},required...)}
 		},presentation:store.AIToolPresentation{Icon:"file-text",TitleKey:title,DetailArg:detail},execute:execute,approval:aiProcessApproval}

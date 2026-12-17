@@ -3,6 +3,7 @@ package sshclient
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/hctty27/openshell/internal/domain"
 )
 
+var psqlAbortedPromptPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,80}=![>#] ?$`)
+
 // replAIState uses a different completion grammar for each interactive client.
 // A returned prompt without the sentinel is never sufficient to finish a task.
 type replAIState struct {
@@ -18,6 +21,8 @@ type replAIState struct {
 	marker string
 	tail []byte
 	seenResult bool
+	seenSentinelEcho bool
+	seenAbortedAfterEcho bool
 	commandPrompt chan struct{}
 	commandPromptSeen bool
 	markerSent bool
@@ -157,6 +162,11 @@ func matchREPLCompletionPrompt(program,line string) bool {
 	return false
 }
 
+func isPsqlSentinelEchoLine(line, marker string) bool {
+	return (strings.Contains(line, marker) || strings.Contains(line, "OPEN_SHELL_AI_REPL_")) &&
+		(strings.Contains(line, "SELECT") || strings.Contains(line, "__openshell_ai_done"))
+}
+
 func (cmd *terminalAICommand) consumeREPL(p []byte) {
 	state:=cmd.repl
 	cmd.appendOutput(p)
@@ -164,8 +174,7 @@ func (cmd *terminalAICommand) consumeREPL(p []byte) {
 	if len(state.tail)>8192 {
 		state.tail=append([]byte(nil),state.tail[len(state.tail)-8192:]...)
 	}
-	visible:=terminalAIOsc.ReplaceAllString(string(state.tail),"")
-	visible=terminalAIColor.ReplaceAllString(visible,"")
+	visible:=stripTerminalControls(string(state.tail))
 	visible=strings.ReplaceAll(visible,"\r","")
 	lines:=strings.Split(visible,"\n")
 	if state.program=="redis" && !state.markerSent {
@@ -181,11 +190,29 @@ func (cmd *terminalAICommand) consumeREPL(p []byte) {
 		return
 	}
 	if !state.seenResult {
+		var nonEcho strings.Builder
 		for _,line:=range lines {
 			row:=strings.TrimSpace(line)
+			if state.program=="psql" && isPsqlSentinelEchoLine(line, state.marker) {
+				state.seenSentinelEcho=true
+				continue
+			}
+			if state.program=="psql" && state.seenSentinelEcho && strings.Contains(line, "current transaction is aborted") {
+				state.seenAbortedAfterEcho=true
+			}
+			if !strings.Contains(line, "SELECT '") && !strings.Contains(line, "__openshell_ai_done") {
+				nonEcho.WriteString(row)
+			}
 			if row==state.marker || (state.program=="redis" && row==strconv.Quote(state.marker)) {
 				state.seenResult=true
 				break
+			}
+		}
+		if !state.seenResult && state.program=="psql" {
+			if strings.Contains(nonEcho.String(), state.marker) {
+				state.seenResult=true
+			} else if state.seenAbortedAfterEcho && psqlAbortedPromptPattern.MatchString(lastNonEmptyREPLLine(lines)) {
+				state.seenResult=true
 			}
 		}
 	}
@@ -196,6 +223,7 @@ func (cmd *terminalAICommand) consumeREPL(p []byte) {
 	for _,line:=range strings.Split(output,"\n") {
 		trimmed:=strings.TrimSpace(line)
 		if strings.Contains(line,state.marker) {continue}
+		if state.program=="psql" && trimmed=="Pager usage is off." {continue}
 		if matchREPLCompletionPrompt(state.program,line) {continue}
 		switch state.program {
 		case "redis":
@@ -266,10 +294,18 @@ func (lease *AITerminalLease) runREPL(ctx context.Context,command string) (strin
 		lease.mu.Unlock()
 	}()
 
+	wireSource := source
+	disablePager := lease.program == "psql" && !lease.psqlPagerDisabled
+	if disablePager {
+		wireSource = "\\pset pager off\r" + source
+	}
 	lease.connection.readiness.aiREPLInputStarted()
-	if err:=lease.send([]byte(source));err!=nil {
+	if err:=lease.send([]byte(wireSource));err!=nil {
 		lease.markFailed()
 		return "",err
+	}
+	if disablePager {
+		lease.psqlPagerDisabled = true
 	}
 	if lease.program=="redis" {
 		select {

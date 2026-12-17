@@ -62,15 +62,15 @@ func aiEditText(content,oldText,newText string,expected int)(string,error) {
 
 // Revalidate after approval. A remote writer may still race SFTP operations;
 // this check is not a filesystem sandbox.
-func aiVerifyFilePath(a *App,in aiToolExecutionContext) error {
-	canonical,linked,err:=a.sftp.AIResolveRemotePath(in.ref,in.canonicalPath)
+func aiVerifyFilePath(a *App, ctx context.Context, in aiToolExecutionContext) error {
+	canonical,linked,err:=a.sftp.AIResolveRemotePathContext(ctx,in.ref,in.canonicalPath)
 	if err!=nil{return err}
 	if linked || canonical!=in.canonicalPath { return errors.New("remote path changed after approval; retry with a direct path") }
 	return nil
 }
 
 func executeAIFilePage(a *App,ctx context.Context,in aiToolExecutionContext) aiToolResult {
-	if err:=aiVerifyFilePath(a,in);err!=nil{return aiToolFailed(err.Error())}
+	if err:=aiVerifyFilePath(a,ctx,in);err!=nil{return aiToolFailed(err.Error())}
 	doc,err:=a.sftp.ReadRemoteTextContext(ctx,in.ref,in.canonicalPath,nil)
 	if err!=nil{return aiToolFailed(err.Error())}
 	if in.args.Revision!=""&&doc.Revision!=in.args.Revision{return aiToolFailed("file changed; restart reading from the first page")}
@@ -80,7 +80,7 @@ func executeAIFilePage(a *App,ctx context.Context,in aiToolExecutionContext) aiT
 }
 
 func executeAIFileEdit(a *App,ctx context.Context,in aiToolExecutionContext) aiToolResult {
-	if err:=aiVerifyFilePath(a,in);err!=nil{return aiToolFailed(err.Error())}
+	if err:=aiVerifyFilePath(a,ctx,in);err!=nil{return aiToolFailed(err.Error())}
 	if len(in.args.Revision)!=64{return aiToolFailed("missing valid revision; read the file first")}
 	doc,err:=a.sftp.ReadRemoteTextContext(ctx,in.ref,in.canonicalPath,nil)
 	if err!=nil{return aiToolFailed(err.Error())}
@@ -88,8 +88,8 @@ func executeAIFileEdit(a *App,ctx context.Context,in aiToolExecutionContext) aiT
 	content,err:=aiEditText(doc.Content,in.args.OldText,in.args.NewText,in.args.ExpectedReplacements)
 	if err!=nil{return aiToolFailed(err.Error())}
 	if err:=ctx.Err();err!=nil{return aiToolFailed(err.Error())}
-	if err:=aiVerifyFilePath(a,in);err!=nil{return aiToolFailed(err.Error())}
-	saved,err:=a.SFTPSaveRemoteText(in.ref,in.canonicalPath,doc.Revision,content)
+	if err:=aiVerifyFilePath(a,ctx,in);err!=nil{return aiToolFailed(err.Error())}
+	saved,err:=a.sftp.SaveRemoteTextContext(ctx,in.ref,in.canonicalPath,doc.Revision,content)
 	if err!=nil{return aiToolFailed(err.Error())}
 	return aiProcessResult(map[string]any{"revision":saved.Revision,"size":saved.Size,"replacements":in.args.ExpectedReplacements})
 }
@@ -98,14 +98,14 @@ func aiSearchPathAllowed(name string)bool {
 	if aiPathIsSensitive(name) { return false }
 	for _,part:=range strings.Split(name,"/") {
 		switch strings.ToLower(part) {
-		case ".git",".ssh",".gnupg",".aws",".azure",".kube",".password-store","node_modules","vendor":return false
+		case ".git",".ssh",".gnupg",".aws",".azure",".kube",".password-store","node_modules","vendor",".venv","__pycache__":return false
 		}
 	}
 	return true
 }
 
 func executeAIFileSearch(a *App,ctx context.Context,in aiToolExecutionContext,content bool) aiToolResult {
-	if err:=aiVerifyFilePath(a,in);err!=nil{return aiToolFailed(err.Error())}
+	if err:=aiVerifyFilePath(a,ctx,in);err!=nil{return aiToolFailed(err.Error())}
 	result,err:=a.sftp.AISearch(ctx,in.ref,in.canonicalPath,in.args.Query,content,aiSearchPathAllowed)
 	if err!=nil{return aiToolFailed(err.Error())}
 	return aiProcessResult(result)
@@ -116,7 +116,7 @@ func aiFileDefinitions() []aiToolDefinition {
 	intField:=func(min,max int)map[string]any{return map[string]any{"type":"integer","minimum":min,"maximum":max}}
 	makeTool:=func(name,en,zh,title,icon,policyTool string,props map[string]any,required []string,exec func(*App,context.Context,aiToolExecutionContext)aiToolResult)aiToolDefinition {
 		return aiToolDefinition{
-			name:name,resolveRemotePath:true,
+			name:name,resolveRemotePath:true,sftpTool:true,
 			description:func(in aiToolSpecContext)string{return aiPromptText(in.language,en,zh)},
 			parameters:func(string)map[string]any{
 				fields:=map[string]any{"target":textField(),"path":textField()}

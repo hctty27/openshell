@@ -125,3 +125,44 @@ test("tests a provider connection with the first model before saving", async () 
   fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
   expect((await screen.findByRole("alert")).textContent).toContain("HTTP 401");
 });
+
+test("allows keyless loopback base URL and 1M context window", async () => {
+  render(<AIProviderSettings />);
+  await screen.findByRole("button", { name: "添加 API" });
+  fireEvent.change(screen.getByPlaceholderText("请输入配置名称"), { target: { value: "ollama" } });
+  fireEvent.change(screen.getByPlaceholderText("https://api.example.com/v1"), {
+    target: { value: "http://127.0.0.1:11434/v1" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "添加模型" }));
+  fireEvent.change(screen.getByLabelText("模型 ID"), { target: { value: "qwen3-coder" } });
+  fireEvent.change(screen.getByLabelText("Token 上限"), { target: { value: "1000000" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  await waitFor(() => expect(api.AISaveProvider).toHaveBeenCalledWith(expect.objectContaining({
+    provider: expect.objectContaining({
+      name: "ollama",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      models: [expect.objectContaining({ id: "qwen3-coder", contextWindow: 1000000 })],
+    }),
+    apiKey: "",
+  })));
+});
+
+test("preserves provider list order when updating an existing provider", async () => {
+  const first: AIProvider = { id: "p1", name: "first", baseUrl: "https://one.test/v1", hasKey: true, models: [{ id: "m1", name: "m1" }] };
+  const second: AIProvider = { id: "p2", name: "second", baseUrl: "https://two.test/v1", hasKey: true, models: [{ id: "m2", name: "m2" }] };
+  vi.mocked(api.AIProviders).mockResolvedValueOnce([first, second]);
+  vi.mocked(api.AISaveProvider).mockResolvedValueOnce({ ...second, name: "second-edited" });
+
+  render(<AIProviderSettings />);
+  fireEvent.click(await screen.findByRole("button", { name: /second/ }));
+  fireEvent.change(screen.getByPlaceholderText("请输入配置名称"), { target: { value: "second-edited" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  await waitFor(() => expect(api.AISaveProvider).toHaveBeenCalled());
+
+  const labels = screen.getAllByRole("button").map(b => b.textContent ?? "");
+  const firstIdx = labels.findIndex(text => text.includes("first"));
+  const secondIdx = labels.findIndex(text => text.includes("second-edited"));
+  expect(firstIdx).toBeGreaterThanOrEqual(0);
+  expect(secondIdx).toBeGreaterThan(firstIdx);
+});
+

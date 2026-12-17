@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useMemo, useRef, type KeyboardEvent, type RefObject } from "react";
 import { Check, Search, Trash2 } from "lucide-react";
 import type { AIConversation } from "../types";
 import { t } from "../i18n";
@@ -75,16 +75,24 @@ export default function AIHistoryPopover({
     buttons[next]?.focus();
   };
 
-  const todayDate = new Date();
-  const yesterdayDate = new Date(todayDate);
-  yesterdayDate.setDate(todayDate.getDate() - 1);
-  const today = todayDate.toDateString();
-  const yesterday = yesterdayDate.toDateString();
-  const groups = [
-    { key: "today", label: t("ai:historyToday") },
-    { key: "yesterday", label: t("ai:historyYesterday") },
-    { key: "earlier", label: t("ai:historyEarlier") },
-  ] as const;
+  const sections = useMemo(() => {
+    const todayDate = new Date();
+    const yesterdayDate = new Date(todayDate);
+    yesterdayDate.setDate(todayDate.getDate() - 1);
+    const today = todayDate.toDateString();
+    const yesterday = yesterdayDate.toDateString();
+    const groups = [
+      { key: "today", label: t("ai:historyToday") },
+      { key: "yesterday", label: t("ai:historyYesterday") },
+      { key: "earlier", label: t("ai:historyEarlier") },
+    ] as const;
+    return groups
+      .map(group => ({
+        ...group,
+        items: items.filter(item => groupDate(item.updatedAt, today, yesterday) === group.key),
+      }))
+      .filter(group => group.items.length > 0);
+  }, [items]);
 
   return (
     <div className={"ai-history" + (terminal ? " ai-history--terminal" : "")} ref={popoverRef} role="dialog" aria-label={title} onKeyDown={onKeyDown}>
@@ -94,12 +102,10 @@ export default function AIHistoryPopover({
           placeholder={searchPlaceholder} aria-label={title + " - " + searchPlaceholder} />
       </label>
       <div className="ai-history-results">
-        {groups.map(group => {
-          const grouped = items.filter(item => groupDate(item.updatedAt, today, yesterday) === group.key);
-          if (!grouped.length) return null;
+        {sections.map(group => {
           return <section key={group.key} className="ai-history-group" aria-label={group.label}>
             <div className="ai-history-group-label">{group.label}</div>
-            {grouped.map(item => {
+            {group.items.map(item => {
               const selected = item.id === selectedID;
               // Untitled conversations (and ones saved by older versions with
               // the fixed Chinese fallback) use the localized label.

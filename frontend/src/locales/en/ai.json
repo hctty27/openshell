@@ -152,5 +152,21 @@
   "jobState_unknown": "Unconfirmed",
   "jobState_queued": "Queued",
   "transferProgressSnapshot": "Transfer progress snapshot",
-  "submittingApproval": "Submitting…"
+  "submittingApproval": "Submitting…",
+  "thinking": "Thinking…",
+  "noSelectedSessions": "No session selected",
+  "terminalDisconnected": "The SSH session is currently disconnected. Reconnect to continue using Terminal AI.",
+  "approvalTarget": "Target: {{name}}",
+  "approvalDiffOld": "Before",
+  "approvalDiffNew": "After",
+  "approvalContentPreview": "Content preview",
+  "approvalPendingNotice": "Terminal AI is awaiting execution approval",
+  "partialResponseCancelled": "Partial response (task cancelled)",
+  "retryLastPrompt": "Retry",
+  "thoughtProcess": "Thought process",
+  "copyCode": "Copy",
+  "copiedCode": "Copied",
+  "runInTerminal": "Run",
+  "runInTerminalTitle": "Run command in terminal",
+  "jumpToBottom": "Jump to latest"
 }

@@ -250,3 +250,28 @@ func TestMySQLCustomPromptCompletesCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestMySQLWrappedVerticalAndBatchMarkers(t *testing.T) {
+	marker := "OPEN_SHELL_AI_MYSQL_0123456789ab"
+	for _, tc := range []struct {
+		name  string
+		reply string
+	}{
+		{"wrapped row", "| OPEN_SHELL_AI_MYSQL_\r\n0123456789ab |\r\nmysql> "},
+		{"vertical sentinel", "*************************** 1. row ***************************\r\n__openshell_ai_done: " + marker + "\r\nmysql> "},
+		{"batch bare marker", "1\r\n" + marker + "\r\nmysql> "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := &terminalAICommand{done: make(chan terminalAIResult, 1), mysql: &mysqlAIState{marker: marker}}
+			cmd.consumeMySQL([]byte(tc.reply))
+			select {
+			case got := <-cmd.done:
+				if got.code != 0 || strings.Contains(got.output, marker) {
+					t.Fatalf("unexpected MySQL result: %+v", got)
+				}
+			default:
+				t.Fatalf("%s did not complete MySQL query", tc.name)
+			}
+		})
+	}
+}

@@ -37,6 +37,17 @@ export function insecureAIBaseUrl(value: string): boolean {
   }
 }
 
+function isLocalKeylessBaseUrl(value: string): boolean {
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== "http:") return false;
+    const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return host === "localhost" || host === "::1" || /^127\./.test(host);
+  } catch {
+    return false;
+  }
+}
+
 export default function AIProviderSettings({ onDirtyChange }: Props) {
   const dialogs = useDialogs();
   const [section, setSection] = useState<AISection>("providers");
@@ -129,7 +140,7 @@ export default function AIProviderSettings({ onDirtyChange }: Props) {
       return;
     }
     if (models.some(model => model.contextWindow !== undefined && (
-      !Number.isInteger(model.contextWindow) || model.contextWindow < 4096 || model.contextWindow > 262144
+      !Number.isInteger(model.contextWindow) || model.contextWindow < 4096 || model.contextWindow > 2000000
     ))) {
       setError(t("settings:aiModelWindowInvalid"));
       return;
@@ -140,7 +151,9 @@ export default function AIProviderSettings({ onDirtyChange }: Props) {
         provider: { ...draft, name: draft.name.trim(), baseUrl: draft.baseUrl.trim(), models },
         apiKey: key.trim(),
       });
-      setProviders(current => [...current.filter(item => item.id !== saved.id), saved]);
+      setProviders(current => current.some(item => item.id === saved.id)
+        ? current.map(item => item.id === saved.id ? saved : item)
+        : [...current, saved]);
       edit(saved);
       setSuccess(t("settings:aiProviderSaved"));
       notifyAIProvidersChanged();
@@ -237,13 +250,13 @@ export default function AIProviderSettings({ onDirtyChange }: Props) {
             <label>
               {t("settings:profileName")}
               <input value={draft.name} disabled={busy || loading} maxLength={100}
-                onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}
+                onChange={event => { setDraft(current => ({ ...current, name: event.target.value })); setSuccess(""); }}
                 placeholder={t("settings:enterApiProfileName")} required />
             </label>
             <label>
               Base URL
               <input type="url" value={draft.baseUrl} disabled={busy || loading}
-                onChange={event => setDraft(current => ({ ...current, baseUrl: event.target.value }))}
+                onChange={event => { setDraft(current => ({ ...current, baseUrl: event.target.value })); setSuccess(""); }}
                 placeholder="https://api.example.com/v1" required />
             </label>
             {insecureAIBaseUrl(draft.baseUrl) && (
@@ -252,9 +265,9 @@ export default function AIProviderSettings({ onDirtyChange }: Props) {
             <label>
               API Key
               <input type="password" value={key} disabled={busy || loading} autoComplete="new-password"
-                onChange={event => setKey(event.target.value)}
+                onChange={event => { setKey(event.target.value); setSuccess(""); }}
                 placeholder={draft.hasKey ? t("settings:keySavedLeaveEmptyToKeepIt") : "sk-..."}
-                required={!draft.hasKey} />
+                required={!draft.hasKey && !isLocalKeylessBaseUrl(draft.baseUrl)} />
             </label>
             <div className="settings-ai-model-heading">
               <strong>{t("settings:aiModels")}</strong>
@@ -274,16 +287,19 @@ export default function AIProviderSettings({ onDirtyChange }: Props) {
                     onChange={event => updateModel(index, { id: event.target.value, name: event.target.value })} />
                   <input type="number" aria-label={t("settings:aiModelContextWindow")}
                     title={t("settings:aiContextWindowHint")} placeholder="32768"
-                    min={4096} max={262144} step={1} value={model.contextWindow ?? ""}
+                    min={4096} max={2000000} step={1} value={model.contextWindow ?? ""}
                     disabled={busy || loading}
                     onChange={event => updateModel(index, { contextWindow: event.target.value ? Number(event.target.value) : undefined })} />
                   <button type="button" className="settings-ai-model-remove"
                     aria-label={t("settings:aiRemoveModel")} title={t("settings:aiRemoveModel")}
                     disabled={busy || loading}
-                    onClick={() => setDraft(current => ({
-                      ...current,
-                      models: current.models.filter((_, i) => i !== index),
-                    }))}>
+                    onClick={() => {
+                      setDraft(current => ({
+                        ...current,
+                        models: current.models.filter((_, i) => i !== index),
+                      }));
+                      setSuccess("");
+                    }}>
                     <Trash2 size={14} aria-hidden="true" />
                   </button>
                 </div>

@@ -308,6 +308,10 @@ function Workspace({ initialState }: { initialState: AppState }) {
     Math.max(WORKSPACE_PANEL_MIN, Math.min(WORKSPACE_PANEL_MAX, initialState.aiSidebarWidth ?? 360)),
   );
   const [aiAutoOpen, setAIAutoOpen] = useState(false);
+  const [globalAIPendingApproval, setGlobalAIPendingApproval] = useState(false);
+  const globalAIPendingApprovalRef = useRef(globalAIPendingApproval);
+  globalAIPendingApprovalRef.current = globalAIPendingApproval;
+  const [terminalAIPendingApprovals, setTerminalAIPendingApprovals] = useState<Record<string, boolean>>({});
   const aiDockRef = useRef<HTMLDivElement>(null);
   const aiHovered = useRef(false);
   const aiKeyboardFocused = useRef(false);
@@ -325,6 +329,8 @@ function Workspace({ initialState }: { initialState: AppState }) {
     aiCloseTimer.current = window.setTimeout(() => {
       aiCloseTimer.current = null;
       if (aiHovered.current) return;
+      if (globalAIPendingApprovalRef.current) return;
+      if (document.querySelector(".ai-dropdown-popover")) return;
       if (aiKeyboardFocused.current && aiDockRef.current?.contains(document.activeElement)) return;
       const focused = document.activeElement;
       if (focused instanceof HTMLElement && aiDockRef.current?.contains(focused) &&
@@ -770,6 +776,57 @@ function Workspace({ initialState }: { initialState: AppState }) {
     }
     try {
       const source = quickCommandTerminalInput(command.command);
+      const bytes = new TextEncoder().encode(source);
+      let binary = "";
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      await api.WriteTerminal(tab.ref, btoa(binary));
+      markExecutedAction(tab.ref);
+      setQuickCommandFocus((n) => n + 1);
+    } catch (e) {
+      notify(e);
+    }
+  };
+  const runAICommand = async (command: string, targetTab?: Tab) => {
+    const tab = targetTab ?? active;
+    if (!tab?.ref || tab.status !== "connected") {
+      notify(message("common:connectToAnSshServerFirst"));
+      return;
+    }
+    const trimmed = command.replace(/\r\n/g, "\n").trim();
+    if (!trimmed) return;
+    const risky =
+      /(?:^|[;&|\s]+)(?:rm\s+-(?:[a-zA-Z]*r[a-zA-Z]*f|[a-zA-Z]*f[a-zA-Z]*r)|mkfs(?:\.[\w]+)?|dd\s+|shutdown\b|reboot\b|poweroff\b|systemctl\s+(?:stop|restart|disable)\b|chmod\s+-R|chown\s+-R|kill\s+-9|drop\s+(?:table|database)\b)/i.test(
+        trimmed,
+      );
+    const multiline = trimmed.includes("\n");
+    if (risky || multiline) {
+      const accepted = await dialogs.confirm({
+        title: risky
+          ? message("common:confirmDangerousCommand")
+          : message("common:confirmQuickCommand"),
+        description: message("common:targetTheFollowingCommand", {
+          name: tab.session.name,
+          action: tr("common:runAction"),
+        }),
+        preview: trimmed,
+        tone: risky ? "warning" : "default",
+        confirmLabel: message("common:runCommand"),
+      });
+      if (!accepted) return;
+    }
+    const current = tabsRef.current.find((item) => item.id === tab.id);
+    if (
+      !current ||
+      current.status !== "connected" ||
+      current.ref?.generation !== tab.ref.generation ||
+      current.ref?.sessionId !== tab.ref.sessionId ||
+      (!targetTab && activeIDRef.current !== tab.id)
+    ) {
+      notify(message("common:sshConnectionChangedOrClosedCommandWasNot"));
+      return;
+    }
+    try {
+      const source = quickCommandTerminalInput(trimmed) + "\r";
       const bytes = new TextEncoder().encode(source);
       let binary = "";
       for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -1475,11 +1532,11 @@ function Workspace({ initialState }: { initialState: AppState }) {
                   <Search size={14} />
                 </button>
                 <button
-                  className="workspace-panel-toggle"
+                  className={`workspace-panel-toggle ${active && terminalAIPendingApprovals[active.id] ? "has-attention" : ""}`}
                   title={tr("ai:terminalAIButton")}
                   aria-label={tr("ai:terminalAIButton")}
                   aria-pressed={showTerminalAI}
-                  disabled={active?.status !== "connected"}
+                  disabled={active?.status !== "connected" && !showTerminalAI}
                   onClick={() => {
                     if (!active) return;
                     setSessionPanels(old => ({
@@ -1728,7 +1785,7 @@ function Workspace({ initialState }: { initialState: AppState }) {
                 </aside>
               );
             })}
-            {tabs.filter(tab => terminalAIMounted[tab.id] && tab.ref && tab.status === "connected").map(tab => {
+            {tabs.filter(tab => terminalAIMounted[tab.id]).map(tab => {
               const visible = showTerminalAI && tab.id === activeID;
               return (
                 <div key={tab.id} className="workspace-file-panel workspace-terminal-ai-panel"
@@ -1745,7 +1802,20 @@ function Workspace({ initialState }: { initialState: AppState }) {
                     terminalScopeId={terminalHistoryScopes.current[tab.id]}
                     terminalAlternate={Boolean(tab.ref && alternateTerminals[tab.id]?.generation === tab.ref.generation && alternateTerminals[tab.id]?.active)}
                     onTogglePin={() => {}}
-                    onOpenAISettings={() => setDialog({ kind: "settings", initialTab: "ai" })} />
+                    onOpenAISettings={() => setDialog({ kind: "settings", initialTab: "ai" })}
+                    onRunCommand={tab.status === "connected" && tab.ref ? (cmd => void runAICommand(cmd, tab)) : undefined}
+                    onPendingApprovalChange={pending => {
+                      setTerminalAIPendingApprovals(old => {
+                        if (Boolean(old[tab.id]) === pending) return old;
+                        const next = { ...old };
+                        if (pending) next[tab.id] = true;
+                        else delete next[tab.id];
+                        return next;
+                      });
+                      if (pending && !visible) {
+                        notify(tr("ai:approvalPendingNotice"));
+                      }
+                    }} />
                 </div>
               );
             })}
@@ -1793,7 +1863,8 @@ function Workspace({ initialState }: { initialState: AppState }) {
           }
         }}
         onBlurCapture={event => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          const related = event.relatedTarget as Node | null;
+          if (!event.currentTarget.contains(related) && !(related instanceof Element && related.closest(".ai-dropdown-popover"))) {
             aiKeyboardFocused.current = false;
             aiPointerFocused.current = false;
             scheduleAIClose();
@@ -1819,7 +1890,7 @@ function Workspace({ initialState }: { initialState: AppState }) {
         }}
       >
         {!aiPinned && (
-          <button type="button" className="ai-rail"
+          <button type="button" className={`ai-rail ${globalAIPendingApproval ? "ai-rail--attention" : ""}`}
             title={tr("ai:expandAiAssistant")} aria-label={tr("ai:expandAiAssistant")}
             aria-controls="global-ai-panel"
             aria-expanded={aiOpen}
@@ -1839,7 +1910,15 @@ function Workspace({ initialState }: { initialState: AppState }) {
         )}
         <AISidebar tabs={tabs} active={active} pinned={aiPinned} isOpen={aiOpen}
           onTogglePin={toggleAIPin}
-          onOpenAISettings={() => setDialog({ kind: "settings", initialTab: "ai" })} />
+          onOpenAISettings={() => setDialog({ kind: "settings", initialTab: "ai" })}
+          onRunCommand={active?.status === "connected" && active.ref ? (cmd => void runAICommand(cmd)) : undefined}
+          onPendingApprovalChange={pending => {
+            setGlobalAIPendingApproval(pending);
+            if (pending && !aiPinned) {
+              clearAITimer(aiCloseTimer);
+              setAIAutoOpen(true);
+            }
+          }} />
       </div>
       </div>
       {showSessionPicker && (

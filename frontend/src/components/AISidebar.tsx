@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { BatchedTextBuffer } from "../features/performance/batchedTextBuffer";
-import { ChevronDown, History, LoaderCircle, Pin, PinOff, Plus, Server, Sparkles, Square } from "lucide-react";
+import { ArrowDown, ChevronDown, History, LoaderCircle, Pin, PinOff, Plus, Server, Sparkles, Square } from "lucide-react";
 import { api, errorText, listen } from "../bridge";
-import type { AIConversation, AIProvider, AIStartResponse, AIContextStats, AITargetBinding, Tab } from "../types";
+import type { AIConversation, AIMessage, AIProvider, AIStartResponse, AIContextStats, AITargetBinding, Tab } from "../types";
 import AIModelPicker from "./AIModelPicker";
 import AIDropdownSurface from "./AIDropdownSurface";
 import AISendControl from "./AISendControl";
@@ -12,6 +12,8 @@ import { AI_RUNTIME_SETTINGS_CHANGED, defaultAIRuntimeSettings } from "./AIBehav
 import type { AIRuntimeSettings } from "../types";
 import { readAIExecutionMode, saveAIExecutionMode, type AIExecutionMode } from "../features/ai/executionModePreference";
 import AITranscript from "./AITranscript";
+import AIMarkdown from "./AIMarkdown";
+import { splitThinkContent } from "../features/ai/thinkContent";
 import { belongsToConversationScope } from "../features/ai/conversationScope";
 import { AI_PROVIDERS_CHANGED } from "../features/ai/providerEvents";
 import { readLastModel, saveLastModel } from "../features/ai/modelSelection";
@@ -20,6 +22,9 @@ import { collectPromptHistory, emptyPromptHistoryNavigation, navigatePromptHisto
 import { t } from "../i18n";
 import { decodeAppError } from "../i18n/errors";
 import { useTranslation } from "react-i18next";
+
+const EMPTY_MESSAGES: AIMessage[] = [];
+const EMPTY_CONVERSATIONS: AIConversation[] = [];
 
 interface Props {
   tabs: Tab[];
@@ -30,6 +35,8 @@ interface Props {
   terminalScopeId?: string;
   onTogglePin(): void;
   onOpenAISettings?(): void;
+  onRunCommand?(command: string): void;
+  onPendingApprovalChange?(pending: boolean): void;
 }
 
 interface Approval {
@@ -40,9 +47,13 @@ interface Approval {
   reason: string;
   tabId: string;
   callId?: string;
+  targetName?: string;
+  tool?: string;
+  diff?: { old: string; new: string };
+  contentPreview?: string;
 }
 
-export default function AISidebar({ tabs, active, pinned, isOpen, terminalAlternate = false, terminalScopeId, onTogglePin, onOpenAISettings }: Props) {
+export default function AISidebar({ tabs, active, pinned, isOpen, terminalAlternate = false, terminalScopeId, onTogglePin, onOpenAISettings, onRunCommand, onPendingApprovalChange }: Props) {
   useTranslation("ai");
   const isTerminal = terminalScopeId !== undefined;
   const execution = isTerminal ? "terminal" : "independent";
@@ -61,9 +72,18 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
   const [search, setSearch] = useState("");
   const [showHistory, setShowHistory] = useState(false);
   const [showTargets, setShowTargets] = useState(false);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const historyTriggerRef = useRef<HTMLButtonElement>(null);
   const targetTriggerRef = useRef<HTMLButtonElement>(null);
+  const targetMenuRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const onRunCommandRef = useRef(onRunCommand);
+  onRunCommandRef.current = onRunCommand;
+  const hasRunCommand = Boolean(onRunCommand);
+  const stableRunCommand = useMemo(
+    () => (hasRunCommand ? (command: string) => onRunCommandRef.current?.(command) : undefined),
+    [hasRunCommand],
+  );
   const promptNavigationRef = useRef(emptyPromptHistoryNavigation());
   const composingRef = useRef(false);
   const positionHistoryCaretRef = useRef(false);
@@ -73,12 +93,31 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
   };
   const [running, setRunning] = useState<AIStartResponse | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const pendingTaskEventsRef = useRef(new Map<string, {
+    deltas: string[];
+    reasonings: string[];
+    states: Array<{ taskId: string; status: string; detail: string }>;
+    approval?: Approval;
+  }>());
   const [stream, setStream] = useState("");
+  const [cancelledStream, setCancelledStream] = useState("");
+  const [reasoningStream, setReasoningStream] = useState("");
+  const [lastSubmittedPrompt, setLastSubmittedPrompt] = useState("");
+  const streamRef = useRef("");
   const streamBatcher = useRef<BatchedTextBuffer | null>(null);
+  const reasoningBatcher = useRef<BatchedTextBuffer | null>(null);
+  const onPendingApprovalChangeRef = useRef(onPendingApprovalChange);
+  onPendingApprovalChangeRef.current = onPendingApprovalChange;
   const clearStream = () => {
     streamBatcher.current?.clear();
+    reasoningBatcher.current?.clear();
+    streamRef.current = "";
     setStream("");
+    setCancelledStream("");
+    setReasoningStream("");
   };
+  const [targetSelectionCustomized, setTargetSelectionCustomized] = useState(false);
   const [approval, setApproval] = useState<Approval | null>(null);
   const [approvalSubmitting, setApprovalSubmitting] = useState<string | null>(null);
   const approvalInFlight = useRef<string | null>(null);
@@ -115,6 +154,35 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
     saveAIExecutionMode(isTerminal, next);
   };
 
+  const applyTaskState = (event: { taskId: string; status: string; detail: string }) => {
+    setStatus(event.status === "completed" ? "" :
+      event.status === "running" ? "running" :
+      (event.detail ? (decodeAppError(event.detail) ? errorText(event.detail) : event.detail) : "") ||
+      (event.status === "cancelled" ? t("ai:taskCancelled") : t("ai:executionFailed")));
+    if (event.status !== "running") {
+      let preserved = "";
+      if (event.status === "cancelled") {
+        streamBatcher.current?.flush();
+        preserved = streamRef.current;
+      }
+      finishedTasks.current.add(event.taskId);
+      if (activeTaskRef.current === event.taskId) activeTaskRef.current = "";
+      setRunning(old => old?.taskId === event.taskId ? null : old);
+      clearStream();
+      if (preserved) setCancelledStream(preserved);
+      if (event.status === "completed") setLastSubmittedPrompt("");
+      setApproval(old => old?.taskId === event.taskId ? null : old);
+    }
+  };
+
+  const hasApproval = Boolean(approval);
+  useEffect(() => {
+    onPendingApprovalChangeRef.current?.(hasApproval);
+  }, [hasApproval]);
+  useEffect(() => () => {
+    onPendingApprovalChangeRef.current?.(false);
+  }, []);
+
   useEffect(() => {
     if (!isOpen) {
       setShowTargets(false);
@@ -124,10 +192,12 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
 
   const onMessagesScroll = () => {
     const node = messagesRef.current;
-    if (!node) return;
+    if (!node || node.clientHeight === 0) return;
     // 用户向上查看旧消息时停止跟随；回到底部时自动恢复。
-    followOutputRef.current =
-      node.scrollHeight - node.scrollTop - node.clientHeight <= 72;
+    const atBottom = node.scrollHeight - node.scrollTop - node.clientHeight <= 72;
+    followOutputRef.current = atBottom;
+    const shouldShow = !atBottom && node.scrollHeight - node.clientHeight > 120;
+    setShowScrollToBottom(prev => (prev === shouldShow ? prev : shouldShow));
   };
 
   useLayoutEffect(() => {
@@ -165,8 +235,26 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
   }, [terminalScopeId]);
 
   useEffect(() => {
-    const buffer = new BatchedTextBuffer(delta => setStream(old => old + delta));
+    const buffer = new BatchedTextBuffer(delta => {
+      streamRef.current += delta;
+      setStream(old => old + delta);
+    });
+    const reasoningBuffer = new BatchedTextBuffer(delta => setReasoningStream(old => old + delta));
     streamBatcher.current = buffer;
+    reasoningBatcher.current = reasoningBuffer;
+    const recordPending = (taskId: string) => {
+      if (!taskId) return null;
+      let bucket = pendingTaskEventsRef.current.get(taskId);
+      if (!bucket) {
+        if (pendingTaskEventsRef.current.size >= 20) {
+          const oldest = pendingTaskEventsRef.current.keys().next().value;
+          if (oldest !== undefined) pendingTaskEventsRef.current.delete(oldest);
+        }
+        bucket = { deltas: [], reasonings: [], states: [] };
+        pendingTaskEventsRef.current.set(taskId, bucket);
+      }
+      return bucket;
+    };
     const offConversation = listen("ai:conversation", (next: AIConversation) => {
       if (!belongsToConversationScope(next, terminalScopeId)) return;
       setConversations(old => [next, ...old.filter(item => item.id !== next.id)]
@@ -174,20 +262,24 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
       if (next.id === currentConversationRef.current) clearStream();
     });
     const offDelta = listen("ai:delta", (event: { taskId: string; text: string }) => {
-      if (activeTaskRef.current && event.taskId === activeTaskRef.current) buffer.append(event.text);
+      if (activeTaskRef.current && event.taskId === activeTaskRef.current) {
+        buffer.append(event.text);
+      } else if (submittingRef.current && !activeTaskRef.current && event.taskId) {
+        recordPending(event.taskId)?.deltas.push(event.text);
+      }
+    });
+    const offReasoning = listen("ai:reasoning", (event: { taskId: string; text: string }) => {
+      if (activeTaskRef.current && event.taskId === activeTaskRef.current) {
+        reasoningBuffer.append(event.text);
+      } else if (submittingRef.current && !activeTaskRef.current && event.taskId) {
+        recordPending(event.taskId)?.reasonings.push(event.text);
+      }
     });
     const offState = listen("ai:state", (event: { taskId: string; status: string; detail: string }) => {
-      if (!activeTaskRef.current || event.taskId !== activeTaskRef.current) return;
-      setStatus(event.status === "completed" ? "" :
-        event.status === "running" ? "running" :
-        (event.detail ? (decodeAppError(event.detail) ? errorText(event.detail) : event.detail) : "") ||
-        (event.status === "cancelled" ? t("ai:taskCancelled") : t("ai:executionFailed")));
-      if (event.status !== "running") {
-        finishedTasks.current.add(event.taskId);
-        activeTaskRef.current = "";
-        setRunning(old => old?.taskId === event.taskId ? null : old);
-        clearStream();
-        setApproval(null);
+      if (activeTaskRef.current && event.taskId === activeTaskRef.current) {
+        applyTaskState(event);
+      } else if (submittingRef.current && !activeTaskRef.current && event.taskId) {
+        recordPending(event.taskId)?.states.push(event);
       }
     });
     const offContext = listen("ai:context", (event: {conversationId: string; status: string; context?: AIContextStats}) => {
@@ -199,12 +291,19 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
       }
     });
     const offApproval = listen("ai:approval", (event: Approval) => {
-      if (activeTaskRef.current && event.taskId === activeTaskRef.current) setApproval(event);
+      if (activeTaskRef.current && event.taskId === activeTaskRef.current) {
+        setApproval(event);
+      } else if (submittingRef.current && !activeTaskRef.current && event.taskId) {
+        const bucket = recordPending(event.taskId);
+        if (bucket) bucket.approval = event;
+      }
     });
     return () => {
-      offConversation(); offDelta(); offState(); offApproval(); offContext();
+      offConversation(); offDelta(); offReasoning(); offState(); offApproval(); offContext();
       buffer.dispose();
+      reasoningBuffer.dispose();
       if (streamBatcher.current === buffer) streamBatcher.current = null;
+      if (reasoningBatcher.current === reasoningBuffer) reasoningBatcher.current = null;
     };
   }, [terminalScopeId]);
 
@@ -231,13 +330,19 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
   const unavailableSessionIDs = historySessionIDs.filter(sessionID =>
     !connected.some(tab => matchesHistoryTarget(tab, sessionID))
   );
-  const targetSet = new Set([...targetIDs, ...restoredTabIDs, ...(requiredID ? [requiredID] : [])]);
+  const hasExplicitOrBoundTargets = targetSelectionCustomized || historySessionIDs.length > 0 || targetIDs.length > 0;
+  const targetSet = isTerminal
+    ? new Set(requiredID ? [requiredID] : [])
+    : hasExplicitOrBoundTargets
+      ? new Set([...targetIDs, ...restoredTabIDs])
+      : new Set(requiredID ? [requiredID] : []);
   const targets = connected.filter(tab => targetSet.has(tab.id));
   const primaryTarget = targets.find(tab => tab.id === requiredID) ?? targets[0];
+  const emptyTargetLabel = connected.length ? t("ai:noSelectedSessions") : t("ai:noConnectedSessions");
   const selectedTargetLabel = primaryTarget
     ? `${primaryTarget.session.name}${targets.length > 1 ? ` +${targets.length - 1}` : ""}`
-    : t("ai:noConnectedSessions");
-  const selectedTargetTitle = `${t("ai:sessionsLabel")}${targets.map(tab => tab.session.name).join("、") || t("ai:noConnectedSessions")}`;
+    : emptyTargetLabel;
+  const selectedTargetTitle = `${t("ai:sessionsLabel")}${targets.map(tab => tab.session.name).join("、") || emptyTargetLabel}`;
   const terminalSingleTarget = Boolean(
     active?.ref && targets.length === 1 &&
     targets[0]?.ref?.tabId === active.ref.tabId &&
@@ -311,15 +416,23 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
   };
   useLayoutEffect(() => {
     const node = messagesRef.current;
-    if (!isOpen || !node || !followOutputRef.current) return;
+    if (!isOpen || !node || !followOutputRef.current || node.clientHeight === 0) return;
     node.scrollTop = node.scrollHeight;
-  }, [isOpen, conversationID, current?.messages, stream, status, error, approval]);
-  const filteredHistory = conversations.filter(item => belongsToConversationScope(item, terminalScopeId)).filter(item =>
-    [item.title, ...item.targetNames, ...item.messages.map(m => m.content)].join(" ").toLowerCase().includes(search.toLowerCase())
-  );
+  }, [isOpen, conversationID, current?.messages, stream, cancelledStream, reasoningStream, status, error, approval]);
+  const filteredHistory = useMemo(() => {
+    if (!showHistory) return EMPTY_CONVERSATIONS;
+    const scoped = conversations.filter(item => belongsToConversationScope(item, terminalScopeId));
+    const needle = search.trim().toLowerCase();
+    if (!needle) return scoped;
+    return scoped.filter(item =>
+      item.title.toLowerCase().includes(needle) ||
+      item.targetNames.some(name => name.toLowerCase().includes(needle)) ||
+      item.messages.some(m => m.content.toLowerCase().includes(needle)),
+    );
+  }, [showHistory, conversations, terminalScopeId, search]);
   useEffect(() => {
     if (!showTargets) return;
-    const firstAvailable = document.querySelector<HTMLInputElement>(".ai-target-menu input[type=checkbox]:not(:disabled)");
+    const firstAvailable = targetMenuRef.current?.querySelector<HTMLInputElement>("input[type=checkbox]:not(:disabled)");
     firstAvailable?.focus();
   }, [showTargets]);
 
@@ -349,22 +462,26 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
   };
 
   const toggleTarget = (id: string) => {
-    if (id === requiredID) return;
+    if (isTerminal) return;
     const sessionID = connected.find(tab => tab.id === id)?.session.id;
-    if (targetSet.has(id)) {
-      setTargetIDs(old => old.filter(selected => selected !== id));
-      if (sessionID) {
-        setHistorySessionIDs(old => old.filter(saved => saved !== sessionID));
-        setHistoryBindings(old => old.filter(saved => saved.sessionId !== sessionID));
-      }
-    } else {
-      setTargetIDs(old => [...old, id]);
+    const wasSelected = targetSet.has(id);
+    const nextTargetIDs = wasSelected
+      ? Array.from(targetSet).filter(selected => selected !== id)
+      : [...Array.from(targetSet), id];
+    setTargetIDs(nextTargetIDs);
+    setTargetSelectionCustomized(true);
+    if (wasSelected && sessionID) {
+      setHistorySessionIDs(old => old.filter(saved => saved !== sessionID));
+      setHistoryBindings(old => old.filter(saved => saved.sessionId !== sessionID));
     }
   };
   const selectConversation = (item: AIConversation) => {
+    if (running || submitting) return;
     resetPromptNavigation();
     followOutputRef.current = true;
+    setShowScrollToBottom(false);
     setTargetIDs([]);
+    setTargetSelectionCustomized(false);
     const bindings = item.targetBindings ?? [];
     setHistoryBindings(bindings);
     setHistorySessionIDs(bindings.length ? bindings.map(saved => saved.sessionId) : (item.targetSessionIds ?? []));
@@ -379,14 +496,17 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
     setShowHistory(false);
     setShowTargets(false);
     clearStream();
+    setLastSubmittedPrompt("");
     setStatus("");
     setError("");
   };
   const newConversation = () => {
-    if (running) return;
+    if (running || submitting) return;
     resetPromptNavigation();
     followOutputRef.current = true;
+    setShowScrollToBottom(false);
     setTargetIDs([]);
+    setTargetSelectionCustomized(false);
     setHistorySessionIDs([]);
     setHistoryBindings([]);
     setLegacyHistoryNeedsRebind(false);
@@ -398,6 +518,7 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
     setModelID(lastModelRef.current.modelId);
     setMessage("");
     clearStream();
+    setLastSubmittedPrompt("");
     setStatus("");
     setError("");
     setShowHistory(false);
@@ -479,32 +600,98 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
     }
   };
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const text = message.trim();
-    if (!text || !provider || !model || !targets.length || unavailableSessionIDs.length ||
-      legacyHistoryNeedsRebind || submitting || running ||
-      (isTerminal && !terminalAvailable)) return;
+  const canSendContext = Boolean(provider && model && targets.length && !unavailableSessionIDs.length &&
+    !legacyHistoryNeedsRebind && !submitting && !running && (!isTerminal || terminalAvailable));
+
+  const submitPromptText = async (text: string, clearInput: boolean) => {
+    if (!text || !canSendContext || !provider || !model) return;
+    const submittedTabs = targets;
+    setLastSubmittedPrompt(text);
+    setShowHistory(false);
+    setShowTargets(false);
     followOutputRef.current = true;
+    setShowScrollToBottom(false);
     setError("");
     setStatus("running");
     clearStream();
+    pendingTaskEventsRef.current.clear();
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       await modelSaveQueue.current;
       const started = await api.AIStart({
         conversationId: conversationID, providerId: provider.id, modelId: model.id,
-        mode, execution, scopeId: terminalScopeId ?? "", text, targets: targets.map(tab => tab.ref!),
+        mode, execution, scopeId: terminalScopeId ?? "", text, targets: submittedTabs.map(tab => tab.ref!),
       });
+      if (!isTerminal) {
+        setTargetIDs(submittedTabs.map(tab => tab.id));
+        setHistorySessionIDs(Array.from(new Set(submittedTabs.map(tab => tab.session.id))));
+        setHistoryBindings(submittedTabs.map(tab => ({
+          sessionId: tab.session.id,
+          name: tab.session.name,
+          host: tab.session.host,
+          port: tab.session.port,
+          username: tab.session.username,
+        })));
+        setTargetSelectionCustomized(true);
+      }
+      submittingRef.current = false;
       activeTaskRef.current = started.taskId;
       currentConversationRef.current = started.conversationId;
-      if (!finishedTasks.current.has(started.taskId)) setRunning(started);
       setConversationID(started.conversationId);
-      resetPromptNavigation();
-      setMessage("");
-    } catch (e) { setError(errorText(e)); setStatus(""); }
-    finally { setSubmitting(false); }
+      if (clearInput) {
+        resetPromptNavigation();
+        setMessage("");
+      }
+      const buffered = pendingTaskEventsRef.current.get(started.taskId);
+      pendingTaskEventsRef.current.clear();
+      let terminalState: { taskId: string; status: string; detail: string } | undefined;
+      if (buffered) {
+        for (let i = buffered.states.length - 1; i >= 0; i--) {
+          if (buffered.states[i].status !== "running") {
+            terminalState = buffered.states[i];
+            break;
+          }
+        }
+      }
+      if (terminalState) {
+        if (terminalState.status === "cancelled" && buffered) {
+          for (const chunk of buffered.deltas) streamBatcher.current?.append(chunk);
+        }
+        applyTaskState(terminalState);
+      } else if (!finishedTasks.current.has(started.taskId)) {
+        setRunning(started);
+        if (buffered) {
+          for (const chunk of buffered.reasonings) reasoningBatcher.current?.append(chunk);
+          for (const chunk of buffered.deltas) streamBatcher.current?.append(chunk);
+          if (buffered.approval) setApproval(buffered.approval);
+          for (const st of buffered.states) {
+            if (st.status === "running") applyTaskState(st);
+          }
+        }
+      }
+    } catch (e) {
+      submittingRef.current = false;
+      pendingTaskEventsRef.current.clear();
+      setError(errorText(e));
+      setStatus("");
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
   };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    await submitPromptText(message.trim(), true);
+  };
+  const taskBusy = Boolean(running) || submitting || status === "running";
+  const showRetryButton = Boolean(!taskBusy && !approval && lastSubmittedPrompt && (error || (status && status !== "running")));
+  const liveSplit = useMemo(() => splitThinkContent(stream, reasoningStream), [stream, reasoningStream]);
+  const cancelledSplit = useMemo(
+    () => (!stream && cancelledStream ? splitThinkContent(cancelledStream) : null),
+    [stream, cancelledStream],
+  );
 
   return (
     <aside id={isTerminal ? undefined : "global-ai-panel"} className="ai-panel"
@@ -519,19 +706,23 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
             compacting={compacting} disabled={!conversationID || !contextInfo || !!running || submitting}
              disabledReason={!conversationID ? t("ai:contextNoHistory") : t("ai:contextCompactBusy")}
             autoCompact={runtimeSettings.autoCompact} compactThreshold={runtimeSettings.compactThreshold}
-            historyOpen={showHistory} onOpen={() => setShowHistory(false)}
+            historyOpen={showHistory} panelOpen={isOpen} onOpen={() => { setShowHistory(false); setShowTargets(false); }}
             onCompact={() => void compactHistory()} />
           <button type="button" ref={historyTriggerRef}
             title={t(isTerminal ? "ai:terminalConversations" : "ai:allConversations")}
             aria-label={t(isTerminal ? "ai:terminalConversations" : "ai:allConversations")}
             aria-haspopup="dialog" aria-expanded={showHistory}
+            disabled={!!running || submitting}
             onClick={() => {
-              if (!showHistory) setSearch("");
+              if (!showHistory) {
+                setSearch("");
+                setShowTargets(false);
+              }
               setShowHistory(!showHistory);
             }}>
             <History size={15} />
           </button>
-          <button type="button" title={t("ai:newConversation")} aria-label={t("ai:newConversation")} onClick={newConversation} disabled={!!running}><Plus size={15} /></button>
+          <button type="button" title={t("ai:newConversation")} aria-label={t("ai:newConversation")} onClick={newConversation} disabled={!!running || submitting}><Plus size={15} /></button>
           {!isTerminal && (
             <button type="button" className="sidebar-pin-toggle" aria-pressed={pinned}
               title={t(pinned ? "ai:autoHideSidebar" : "ai:pinSidebar")}
@@ -552,7 +743,11 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
             onClose={() => setShowHistory(false)} />}
           {isTerminal && (terminalAlternate || !terminalSingleTarget) && (
             <div className="ai-session-warning ai-execution-warning" role="status">
-              {terminalAlternate ? t("ai:interactiveProgram") : t("ai:terminalOnlyOne")}
+              {terminalAlternate
+                ? t("ai:interactiveProgram")
+                : (active?.status !== "connected" || !active?.ref)
+                  ? t("ai:terminalDisconnected")
+                  : t("ai:terminalOnlyOne")}
             </div>
           )}
           {legacyHistoryNeedsRebind && (
@@ -576,15 +771,47 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
               {t("ai:unavailableHistoryAfter")}
             </div>
           )}
+          <div className="ai-messages-wrap">
           <div className="ai-messages" ref={messagesRef} onScroll={onMessagesScroll}>
-            {!current?.messages.length && <div className="ai-welcome"><Sparkles size={26}/><h3>{t("ai:welcomeTitle")}</h3><p>{t("ai:welcomeDescription")}</p></div>}
-            <AITranscript key={current?.id ?? ""} messages={current?.messages ?? []} awaitingCallId={approval?.callId}
+            {!current?.messages.length && !liveSplit.answer && !liveSplit.thinking && !cancelledStream && <div className="ai-welcome"><Sparkles size={26}/><h3>{t("ai:welcomeTitle")}</h3><p>{t("ai:welcomeDescription")}</p></div>}
+            <AITranscript key={current?.id ?? ""} messages={current?.messages ?? EMPTY_MESSAGES} awaitingCallId={approval?.callId}
               taskActive={!!running && running.conversationId === current?.id}
-              execution={current?.execution === "terminal" ? "terminal" : "independent"} />
-            {stream && <div className="ai-message ai-message--assistant ai-message--stream"><pre>{stream}</pre></div>}
+              execution={current?.execution === "terminal" ? "terminal" : "independent"}
+              onRunCommand={stableRunCommand} />
+            {liveSplit.thinking && (
+              <details className="ai-reasoning ai-reasoning--live" open>
+                <summary>{t(liveSplit.thinkingInProgress || (reasoningStream && !liveSplit.answer) ? "ai:thinking" : "ai:thoughtProcess")}</summary>
+                <pre>{liveSplit.thinking}</pre>
+              </details>
+            )}
+            {liveSplit.answer && (
+              <div className="ai-message ai-message--assistant ai-message--stream">
+                <AIMarkdown content={liveSplit.answer} streaming onRunCommand={stableRunCommand} />
+              </div>
+            )}
+            {cancelledSplit && (
+              <>
+                {cancelledSplit.thinking && (
+                  <details className="ai-reasoning ai-reasoning--history">
+                    <summary>{t("ai:thoughtProcess")}</summary>
+                    <pre>{cancelledSplit.thinking}</pre>
+                  </details>
+                )}
+                {cancelledSplit.answer && (
+                  <div className="ai-message ai-message--assistant ai-message--cancelled">
+                    <p className="ai-message-cancelled-note">{t("ai:partialResponseCancelled")}</p>
+                    <AIMarkdown content={cancelledSplit.answer} onRunCommand={stableRunCommand} />
+                  </div>
+                )}
+                {!cancelledSplit.answer && cancelledSplit.thinking && (
+                  <p className="ai-message-cancelled-note">{t("ai:partialResponseCancelled")}</p>
+                )}
+              </>
+            )}
             {approval && (
               <div className="ai-approval">
                 <strong>{t("ai:approvalTitle")}</strong>
+                {approval.targetName && <span className="ai-approval-target">{t("ai:approvalTarget", { name: approval.targetName })}</span>}
                 {approval.policy && approval.policy !== "model" && (
                   <p className="ai-approval-policy">{t(({
                     write: "ai:approvalPolicy_write",
@@ -598,14 +825,56 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
                 {(approval.reason || !approval.policy || approval.policy === "model") &&
                   <p>{approval.reason || t("ai:approvalReason")}</p>}
                 <pre>{approval.command}</pre>
-                <div><button disabled={approvalSubmitting !== null} onClick={() => void decideApproval(approval, false)}>{t("ai:reject")}</button>
+                {approval.diff && (
+                  <div className="ai-approval-diff">
+                    <div>
+                      <span className="ai-approval-diff-label">{t("ai:approvalDiffOld")}</span>
+                      <pre className="ai-approval-diff-old">{approval.diff.old}</pre>
+                    </div>
+                    <div>
+                      <span className="ai-approval-diff-label">{t("ai:approvalDiffNew")}</span>
+                      <pre className="ai-approval-diff-new">{approval.diff.new}</pre>
+                    </div>
+                  </div>
+                )}
+                {!approval.diff && approval.contentPreview && (
+                  <div className="ai-approval-preview">
+                    <span className="ai-approval-diff-label">{t("ai:approvalContentPreview")}</span>
+                    <pre>{approval.contentPreview}</pre>
+                  </div>
+                )}
+                <div className="ai-approval-actions"><button disabled={approvalSubmitting !== null} onClick={() => void decideApproval(approval, false)}>{t("ai:reject")}</button>
                   <button className="ai-primary" disabled={approvalSubmitting !== null} onClick={() => void decideApproval(approval, true)}>{t(approvalSubmitting === approval.approvalId ? "ai:submittingApproval" : "ai:allowExecution")}</button></div>
               </div>
             )}
-            {status && <p className={`ai-status ${running ? "" : "ai-status--error"}`}>
-              {running && !approval && <LoaderCircle size={13} className="spin" />} {status === "running" ? t(approval ? "ai:awaitingApproval" : "ai:running") : decodeAppError(status) ? errorText(status) : status}
-            </p>}
+            {(status || showRetryButton) && (
+              <div className="ai-status-row">
+                {status && <p className={`ai-status ${taskBusy ? "" : "ai-status--error"}`}>
+                  {taskBusy && !approval && <LoaderCircle size={13} className="spin" />} {status === "running" ? t(approval ? "ai:awaitingApproval" : "ai:running") : decodeAppError(status) ? errorText(status) : status}
+                </p>}
+                {showRetryButton && (
+                  <button type="button" className="ai-retry-button" disabled={!canSendContext}
+                    onClick={() => void submitPromptText(lastSubmittedPrompt, false)}>{t("ai:retryLastPrompt")}</button>
+                )}
+              </div>
+            )}
             {error && <p className="ai-error" role="alert">{error}</p>}
+          </div>
+          {showScrollToBottom && (
+            <button
+              type="button"
+              className="ai-scroll-bottom"
+              aria-label={t("ai:jumpToBottom")}
+              onClick={() => {
+                followOutputRef.current = true;
+                setShowScrollToBottom(false);
+                if (messagesRef.current) messagesRef.current.scrollTop = messagesRef.current.scrollHeight;
+              }}
+            >
+              <ArrowDown size={13} aria-hidden="true" />
+              <span>{t("ai:jumpToBottom")}</span>
+            </button>
+          )}
           </div>
           <form className="ai-compose" onSubmit={submit}>
             <div className="ai-compose-box">
@@ -619,12 +888,18 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
                 <div className={"ai-compose-config" + (!isTerminal ? " ai-compose-config--with-target" : "")}>
                   <AIModelPicker providers={providers}
                     providerID={provider?.id ?? providerID} modelID={model?.id ?? modelID}
-                    onChange={chooseModel} onConfigure={onOpenAISettings} disabled={submitting || !!running} />
+                    onChange={chooseModel} onConfigure={onOpenAISettings} disabled={submitting || !!running}
+                    panelOpen={isOpen} />
                   {!isTerminal && (
                     <div className="ai-selector ai-compose-target">
               <button ref={targetTriggerRef} type="button" className="ai-selector-button"
                 aria-disabled={!connected.length}
-                onClick={() => { if (connected.length) setShowTargets(value => !value); }}
+                onClick={() => {
+                  if (connected.length) {
+                    setShowHistory(false);
+                    setShowTargets(value => !value);
+                  }
+                }}
                   onKeyDown={event => {
                     if (!connected.length) return;
                     if (event.key === "Escape" && showTargets) {
@@ -633,6 +908,7 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
                       setShowTargets(false);
                     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                       event.preventDefault();
+                      setShowHistory(false);
                       setShowTargets(true);
                     }
                   }}
@@ -644,11 +920,11 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
               </button>
               <AIDropdownSurface open={showTargets && connected.length > 0} anchorRef={targetTriggerRef}
                 onDismiss={() => setShowTargets(false)} align="end" matchAnchorWidth maxHeight={260}>
-                <div className="ai-target-menu" role="group" aria-label={t("ai:sessionsLabel")}
+                <div ref={targetMenuRef} className="ai-target-menu" role="group" aria-label={t("ai:sessionsLabel")}
                   onKeyDown={onTargetsKeyDown}>
                   {connected.map(tab => (
                     <label key={tab.id}>
-                      <input type="checkbox" checked={targetSet.has(tab.id)} disabled={tab.id === requiredID} onChange={() => toggleTarget(tab.id)} />
+                      <input type="checkbox" checked={targetSet.has(tab.id)} onChange={() => toggleTarget(tab.id)} />
                       <span title={tab.session.name}>{tab.session.name}</span>
                     </label>
                   ))}
@@ -659,7 +935,7 @@ export default function AISidebar({ tabs, active, pinned, isOpen, terminalAltern
                 </div>
                 {running ? <button type="button" title={t("ai:stopTask")} aria-label={t("ai:stopTask")}
                     className="ai-stop-button" onClick={() => void api.AIStop(running.taskId)}><Square size={15} /></button> :
-                  <AISendControl mode={mode} onModeChange={changeMode} modeDisabled={submitting}
+                  <AISendControl mode={mode} onModeChange={changeMode} modeDisabled={submitting} panelOpen={isOpen}
                     disabled={submitting || !provider || !model || !targets.length || legacyHistoryNeedsRebind ||
                       unavailableSessionIDs.length > 0 || !message.trim() ||
                       (isTerminal && !terminalAvailable)} />}

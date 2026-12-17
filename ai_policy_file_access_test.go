@@ -17,8 +17,18 @@ func TestAIShellUnverifiedFileAccessAlwaysAsks(t *testing.T){
 				if got:=aiToolApproval(mode,"ssh_exec",program,cmd,"",false);!got.Required{t.Errorf("%s/%s bypass: %q",mode,program,cmd)}
 			}
 		}
-		for _,cmd:=range []string{"df -h","free -m","ls -la","ps aux | grep nginx | head -20","ps aux | grep -i nginx | head -n 5","docker ps","journalctl -u nginx -n 50 --no-pager","git status"}{
+		for _,cmd:=range []string{
+			"df -h","free -m","ls -la","ps aux | grep nginx | head -20","ps aux | grep -i nginx | head -n 5",
+			"docker ps","journalctl -u nginx -n 50 --no-pager","git status",
+			"ps aux | wc -l","ss -lntu | sort -u","ls -la | uniq -c","df -h | cut -d ' ' -f1","df -h | cut -d: -f1",
+			"journalctl -u nginx -n 20 --no-pager | grep -i -C 2 error",
+		}{
 			if got:=aiToolApproval(mode,"ssh_exec","",cmd,"",false);got.Required{t.Errorf("%s ordinary inspection %q: %+v",mode,cmd,got)}
+		}
+		for _,blocked:=range []string{
+			"echo x | wc -l /etc/passwd","echo x | sort -o /tmp/out","echo x | cut -d: -f1 /etc/passwd","ps aux | grep -C 2 root /etc/shadow",
+		}{
+			if got:=aiToolApproval(mode,"ssh_exec","",blocked,"",false);!got.Required{t.Errorf("%s file operand bypass %q ran quietly",mode,blocked)}
 		}
 	}
 }

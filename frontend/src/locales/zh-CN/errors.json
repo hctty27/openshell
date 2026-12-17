@@ -416,5 +416,6 @@
   "zmodemDuplicateFileName": "所选文件中存在重名文件：{{name}}",
   "zmodemTooManyFiles": "单次 ZMODEM 上传最多选择 {{max}} 个文件",
   "zmodemPathNotFound": "本地文件或文件夹不存在",
-  "zmodemOpenPathFailed": "无法打开本地文件夹"
+  "zmodemOpenPathFailed": "无法打开本地文件夹",
+  "aiTaskTimedOut": "任务已超时"
 }
