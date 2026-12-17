@@ -35,7 +35,7 @@ type nativeOnlyOutputGuard struct {
 func newNativeOnlyOutputGuard(writer io.Writer, notify func()) *nativeOnlyOutputGuard {
 	return &nativeOnlyOutputGuard{
 		writer: writer, notify: notify,
-		scanner: nativeZmodemStartScanner{quarantineMalformed: true},
+		scanner: nativeZmodemStartScanner{quarantineMalformed: false},
 	}
 }
 
@@ -79,17 +79,20 @@ func (g *nativeOnlyOutputGuard) Write(p []byte) (int, error) {
 	var passiveFrame byte
 	passive := false
 	if matched {
-		g.quarantined = true
-		// A malformed ZHEX-looking frame may still be damaged protocol data;
-		// immediately block user input in either case before any callback.
-		if g.blockInput != nil { g.blockInput() }
 		if g.onPassive != nil && len(protocol) >= nativeZmodemHeaderSize &&
 			nativeZmodemValidStartHeader(protocol[:nativeZmodemHeaderSize]) &&
 			len(protocol) <= nativePassiveHandshakeBufferLimit {
+			g.quarantined = true
+			if g.blockInput != nil { g.blockInput() }
 			g.capture = true
 			g.captured = append(g.captured, protocol...)
 			passiveFrame = protocol[5] - '0'
 			passive = true
+		} else {
+			// No valid passive handler or buffer limit exceeded; quarantine
+			// only when a valid ZMODEM start header was matched without a handler.
+			g.quarantined = true
+			if g.blockInput != nil { g.blockInput() }
 		}
 	}
 	g.mu.Unlock()
@@ -122,13 +125,28 @@ func (g *nativeOnlyOutputGuard) claimCaptured() ([]byte, error) {
 }
 
 // discardCapture releases the bounded handshake buffer when the picker
-// expires, is cancelled, or fails authorization. Quarantine itself remains
-// active: no bytes can reenter xterm without an SSH reconnect.
+// expires, is cancelled, or fails authorization.
 func (g *nativeOnlyOutputGuard) discardCapture() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.capture = false
 	g.captured = nil
+}
+
+// reset clears quarantine and captured handshake state so the guard can resume
+// scanning ordinary terminal output cleanly after a transfer or cancellation.
+func (g *nativeOnlyOutputGuard) reset() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.quarantined = false
+	g.capture = false
+	g.captured = nil
+	g.claimed = false
+	g.scanner = nativeZmodemStartScanner{quarantineMalformed: false}
+}
+
+func (g *nativeOnlyOutputGuard) discardAndReset() {
+	g.reset()
 }
 
 func (g *nativeOnlyOutputGuard) pendingCapture() (frame byte, bytes int, ok bool) {

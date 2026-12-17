@@ -352,6 +352,12 @@ func (r *terminalShellReadiness) isJumpServer() bool {
 	return r.jumpServer
 }
 
+func (r *terminalShellReadiness) isAssetMenu() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.assetMenu
+}
+
 func (r *terminalShellReadiness) checkReady() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

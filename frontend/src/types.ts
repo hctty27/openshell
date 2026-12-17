@@ -64,6 +64,9 @@ export type TerminalTheme = "follow" | "classic" | "dark" | "light";
 export type DisconnectBehavior = "local" | "retain" | "close";
 export type LocalShell = "powershell" | "pwsh" | "cmd" | "wsl";
 export type QuickCommandLayout = "single" | "multi";
+export type ZmodemDownloadMode = "ask" | "auto";
+export type ZmodemConflictPolicy = "rename" | "overwrite" | "skip";
+export type TerminalDropAction = "zmodem" | "sftp";
 export interface QuickCommand {
   id: string;
   name: string;
@@ -179,6 +182,10 @@ export interface AppState {
   localShell?: LocalShell;
   preserveTerminalHistory?: boolean;
   confirmActiveDisconnect?: boolean;
+  zmodemDownloadMode?: ZmodemDownloadMode;
+  zmodemConflictPolicy?: ZmodemConflictPolicy;
+  zmodemAutoClose?: boolean;
+  terminalDropAction?: TerminalDropAction;
   sessions: Session[];
   groups: Group[];
   fontSize: string;

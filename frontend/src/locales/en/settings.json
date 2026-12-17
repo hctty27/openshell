@@ -212,5 +212,21 @@
   "jumpReusePasswordDescription": "Only enable this if every jump host uses the same password and you trust them. Otherwise jump hosts authenticate with your SSH agent, and the target password is never sent to them.",
   "aiInsecureBaseUrl": "This address uses unencrypted HTTP. Your API key, prompts and terminal output sent to the AI would be readable on the network. Use https:// unless the service runs on this computer.",
   "advancedOptions": "Advanced options",
-  "aiTestConnectionSucceeded": "Connected to {{model}} in {{ms}} ms"
+  "aiTestConnectionSucceeded": "Connected to {{model}} in {{ms}} ms",
+  "zmodemSection": "ZMODEM (rz / sz)",
+  "zmodemDownloadMode": "sz download save location",
+  "zmodemDownloadModeDescription": "Prompt with the OS folder dialog every time (remembering the last folder per session) or auto-save to the default folder.",
+  "zmodemDownloadAsk": "Ask every time (remember last folder)",
+  "zmodemDownloadAuto": "Auto-save to default folder",
+  "zmodemConflictPolicy": "Duplicate filename handling",
+  "zmodemConflictPolicyDescription": "Applied when receiving files via sz into a folder that already contains the same filename.",
+  "zmodemConflictRename": "Auto-rename (e.g. file(1).txt)",
+  "zmodemConflictOverwrite": "Overwrite existing file",
+  "zmodemConflictSkip": "Skip existing file",
+  "terminalDropAction": "When files are dropped on terminal",
+  "terminalDropActionDescription": "Choose whether files dropped onto an SSH terminal upload via ZMODEM (rz) into the current directory or SFTP.",
+  "terminalDropZmodem": "Upload to current directory via ZMODEM (rz)",
+  "terminalDropSftp": "Upload via SFTP",
+  "zmodemAutoClose": "Auto-close transfer card on completion",
+  "zmodemAutoCloseDescription": "Automatically hide the terminal ZMODEM progress card after a transfer completes without errors."
 }

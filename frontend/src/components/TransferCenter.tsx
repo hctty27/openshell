@@ -1,9 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownToLine, ArrowUpDown, ArrowUpFromLine, Check, RotateCcw, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpDown, ArrowUpFromLine, Check, FolderOpen, RotateCcw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api, desktop, errorText, listen } from "../bridge";
 import { decodeAppError } from "../i18n/errors";
 import { requestTerminalFocus } from "../features/terminalFocus";
+import {
+  useNativeZmodemTransfers,
+  zmodemRefKey,
+  type NativeZmodemBatch,
+} from "../features/transfers/useNativeZmodemTransfers";
 
 /** Localizes coded backend errors and keeps plain messages unchanged. */
 export function transferErrorText(error?: string): string {
@@ -15,44 +20,35 @@ import type { Ref, SFTPTask, Tab } from "../types";
 import { mergeTransferHistory } from "../features/transfers/transferHistory";
 import { formatSize } from "../features/formatSize";
 
-type Direction = "upload" | "download";
-interface NativeFile {
-  name: string;
-  total: number | null;
-  bytes: number;
-  status: "queued" | "running" | "completed" | "cancelled" | "failed";
-}
-
-interface NativeBatch {
-  id: string;
-  ref: Ref;
-  direction: Direction;
-  overwrite?: boolean;
-  status: "running" | "cancelling" | "completed" | "failed" | "cancelled";
-  files: NativeFile[];
-  error?: string;
-  bytes: number;
-  total: number | null;
-  speed?: string;
-}
-
 interface Props {
   tabs: Tab[];
   onNotice(error: unknown): void;
+  nativeBatches?: Record<string, NativeZmodemBatch>;
+  onCancelNative?(key: string, batch: NativeZmodemBatch): void;
+  onOpenLocalPath?(path: string): void;
 }
 
-const refKey = (ref: Ref) => `${ref.tabId}:${ref.sessionId}:${ref.generation}`;
+const refKey = zmodemRefKey;
 const activeSftp = (task: SFTPTask) => task.status === "queued" || task.status === "running";
 
-export default function TransferCenter({ tabs, onNotice }: Props) {
+export default function TransferCenter({
+  tabs,
+  onNotice,
+  nativeBatches: controlledNativeBatches,
+  onCancelNative: controlledCancelNative,
+  onOpenLocalPath: controlledOpenLocalPath,
+}: Props) {
   useTranslation();
   const [open, setOpen] = useState(false);
-  const [nativeBatches, setNativeBatches] = useState<Record<string, NativeBatch>>({});
-  const nativeRate = useRef(new Map<string, { bytes: number; time: number; speed?: string }>());
-  // Keep terminal outcomes after their rows disappear: a late "start" must
-  // not resurrect an already-finished native ZMODEM task.
-  const nativeLastSequence = useRef(new Map<string, number>());
-  const nativeFinished = useRef(new Set<string>());
+  const ownedNative = useNativeZmodemTransfers({
+    enabled: controlledNativeBatches === undefined,
+    onNotice,
+    errorText,
+  });
+  const nativeBatches = controlledNativeBatches ?? ownedNative.batches;
+  const cancelNative = controlledCancelNative ?? ownedNative.cancelBatch;
+  const openLocalPath = controlledOpenLocalPath ?? ownedNative.openLocalPath;
+
   const [sftpJobs, setSftpJobs] = useState<Record<string, SFTPTask>>({});
   const [sftpConcurrency, setSftpConcurrency] = useState(3);
   const [savingConcurrency, setSavingConcurrency] = useState(false);
@@ -70,102 +66,6 @@ export default function TransferCenter({ tabs, onNotice }: Props) {
   }, []);
 
   useEffect(() => {
-    const offNativeBatch = listen("ssh:native-zmodem-batch", (event: {
-      ref: Ref; id: string; sequence?: number; direction: Direction; active: boolean;
-      files?: { name: string; total?: number }[]; error?: string; cancelled?: boolean; terminalSafe?: boolean; overwrite?: boolean;
-    }) => {
-      if (!event?.ref || !event.id || (event.active && event.files?.length !== 1)) return;
-      const key = refKey(event.ref);
-      const sequence = typeof event.sequence === "number" && Number.isSafeInteger(event.sequence) && event.sequence > 0
-        ? event.sequence : 0;
-      const latest = nativeLastSequence.current.get(key) ?? 0;
-      if (sequence < latest) return;
-      if (sequence > latest) nativeLastSequence.current.set(key, sequence);
-      const identity = key + ":" + event.id;
-      if (event.active && nativeFinished.current.has(identity)) return;
-      if (!event.active) {
-        nativeFinished.current.add(identity);
-        // Bounded tombstones survive the transfer row's timed removal.
-        while (nativeFinished.current.size > 512) {
-          const oldest = nativeFinished.current.values().next().value;
-          if (oldest === undefined) break;
-          nativeFinished.current.delete(oldest);
-        }
-      }
-      nativeRate.current.delete(key);
-      setNativeBatches(previous => {
-        if (event.active) {
-          if (previous[key]?.id === event.id) return previous;
-          return { ...previous, [key]: {
-            id: event.id, ref: event.ref, direction: event.direction, overwrite: event.overwrite === true, status: "running",
-            files: (event.files ?? []).map(file => ({
-              name: file.name, total: typeof file.total === "number" ? file.total : null,
-              bytes: 0, status: "queued",
-            })), bytes: 0, total: null,
-          }};
-        }
-        const existing = previous[key];
-        if (!existing || existing.id !== event.id || (existing.status !== "running" && existing.status !== "cancelling")) return previous;
-        const status = event.cancelled ? "cancelled" : event.error ? "failed" : "completed";
-        return { ...previous, [key]: { ...existing, status, error: event.error,
-          files: existing.files.map(file =>
-            file.status === "queued" || file.status === "running" ||
-            (event.error && existing.direction === "download" && file.status === "completed")
-              ? { ...file, status: status === "completed" ? "completed" : status === "cancelled" ? "cancelled" : "failed" } : file),
-        }};
-      });
-    });
-    const offNativeFile = listen("ssh:native-zmodem-file", (event: {
-      ref: Ref; batchId: string; kind: "start" | "progress" | "completed" | "skipped" | "declined";
-      index: number; name?: string; total?: number | null; processed?: number;
-    }) => {
-      if (!event?.ref || event.index !== 0) return;
-      const key = refKey(event.ref);
-      setNativeBatches(previous => {
-        const task = previous[key];
-        if (!task || task.id !== event.batchId || task.status !== "running") return previous;
-        const file = task.files[0];
-        if (!file || file.status === "completed" || file.status === "cancelled" || file.status === "failed") return previous;
-        const processed = typeof event.processed === "number" && Number.isSafeInteger(event.processed) && event.processed >= 0
-          ? event.processed : file.bytes;
-        const total = typeof event.total === "number" && Number.isSafeInteger(event.total) && event.total >= 0
-          ? event.total : file.total;
-        return { ...previous, [key]: { ...task, files: [{
-          ...file,
-          name: event.name || file.name,
-          total,
-          bytes: Math.max(file.bytes, processed),
-          status: event.kind === "completed" ? "completed" :
-            event.kind === "skipped" || event.kind === "declined" ? "failed" : "running",
-        }] } };
-      });
-    });
-    const offNativeProgress = listen("ssh:native-zmodem-progress", (event: {
-      ref: Ref; batchId: string; processed: number; total: number;
-    }) => {
-      if (!event?.ref || !Number.isSafeInteger(event.processed) || event.processed < 0 ||
-        !Number.isSafeInteger(event.total) || event.total < 0 ||
-        (event.total > 0 && event.processed > event.total)) return;
-      const key = refKey(event.ref);
-      setNativeBatches(previous => {
-        const batch = previous[key];
-        if (!batch || batch.id !== event.batchId || batch.status !== "running" ||
-          event.processed < batch.bytes) return previous;
-        const now = Date.now();
-        const sample = nativeRate.current.get(key);
-        let speed = sample?.speed;
-        if (!sample || event.processed < sample.bytes) {
-          nativeRate.current.set(key, { bytes: event.processed, time: now });
-        } else if (now - sample.time >= 250) {
-          speed = formatSize(Math.max(0, (event.processed - sample.bytes) * 1000 / (now - sample.time))) + "/s";
-          nativeRate.current.set(key, { bytes: event.processed, time: now, speed });
-        }
-        return { ...previous, [key]: {
-          ...batch, bytes: event.processed,
-          total: event.total > 0 ? event.total : batch.total, speed,
-        } };
-      });
-    });
     const offSftp = listen("sftp:transfer", (task: SFTPTask) => {
       if (!task?.id || !task.ref) return;
       setSftpJobs(previous => Object.fromEntries(
@@ -173,7 +73,7 @@ export default function TransferCenter({ tabs, onNotice }: Props) {
       ));
     });
     return () => {
-      offNativeBatch(); offNativeFile(); offNativeProgress(); offSftp();
+      offSftp();
     };
   }, []);
 
@@ -219,16 +119,6 @@ export default function TransferCenter({ tabs, onNotice }: Props) {
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setNativeBatches(previous => {
-        const next = { ...previous };
-        for (const [key, batch] of Object.entries(previous)) {
-          // Failed rows stay until the next transfer on that terminal so the
-          // reason (for example a remote rz that declined the file) is not
-          // lost while the user is still looking at the terminal.
-          if (batch.status === "completed" || batch.status === "cancelled") delete next[key];
-        }
-        return Object.keys(next).length === Object.keys(previous).length ? previous : next;
-      });
       setSftpJobs(previous => {
         const completed = Object.values(previous).filter(task => task.status === "completed");
         if (!completed.length) return previous;
@@ -282,19 +172,6 @@ export default function TransferCenter({ tabs, onNotice }: Props) {
   const sessionName = (ref: Ref) =>
     tabs.find(tab => tab.ref && refKey(tab.ref) === refKey(ref))?.session.name ?? ref.sessionId;
 
-  const cancelNative = (key: string, batch: NativeBatch) => {
-    setNativeBatches(previous => previous[key]?.id === batch.id ? ({
-      ...previous, [key]: { ...previous[key], status: "cancelling" },
-    }) : previous);
-    requestTerminalFocus();
-    void api.CancelNativeZmodemInteractiveTransfer(batch.ref).catch(error => {
-      setNativeBatches(previous => previous[key]?.id === batch.id && previous[key]?.status === "cancelling" ? ({
-        ...previous, [key]: { ...previous[key], status: "failed", error: t("sftp:zmodemCancelUnconfirmed", { error: errorText(error) }) },
-      }) : previous);
-      onNotice(error);
-    });
-  };
-
   return (
     <div className="transfer-center" ref={panel}>
       <button type="button" className="transfer-center-toggle"
@@ -321,9 +198,10 @@ export default function TransferCenter({ tabs, onNotice }: Props) {
               <p className="transfer-center-empty">{t("sftp:noTransfers")}</p>
             )}
             {native.map(({ key, batch }) => {
-              const file = batch.files[0];
-              const total = file?.total ?? batch.total;
-              const bytes = Math.max(batch.bytes, file?.bytes ?? 0);
+              const singleFile = batch.files.length <= 1 ? batch.files[0] : undefined;
+              const isMulti = batch.files.length > 1;
+              const total = isMulti ? batch.total : (singleFile?.total ?? batch.total);
+              const bytes = isMulti ? batch.bytes : Math.max(batch.bytes, singleFile?.bytes ?? 0);
               // Wire completion is not remote confirmation. Never report 100%
               // until the backend has restored the shell and published the file.
               const percent = batch.status === "completed" ? 100 :
@@ -338,16 +216,30 @@ export default function TransferCenter({ tabs, onNotice }: Props) {
                 batch.status === "cancelling" ? t("terminal:zmodemCancelling") :
                 total !== null && bytes >= total ? t("sftp:zmodemWaitingForRemote") :
                 percent === null ? t("sftp:running") : percent + "%";
+              const titleText = isMulti
+                ? `ZMODEM · ${batch.files.length} ${t("sftp:batchFiles")}`
+                : (singleFile?.name || t("sftp:zmodemRemoteFile")) + (batch.overwrite ? " · " + t("sftp:zmodemOverwriteMode") : "");
+              const folderTarget = batch.direction === "download" ? (batch.lastSavedPath || batch.localDir || "") : "";
               return (
                 <article key={"native-" + key} className="transfer-center-job">
                   <div className="transfer-center-line">
                     {batch.direction === "download" ? <ArrowDownToLine size={15}/> : <ArrowUpFromLine size={15}/>}
-                    <strong title={file?.name || t("sftp:zmodemRemoteFile")}>{file?.name || t("sftp:zmodemRemoteFile")}{batch.overwrite ? " · " + t("sftp:zmodemOverwriteMode") : ""}</strong>
+                    <strong title={titleText}>{titleText}</strong>
                     <span className="transfer-center-session" title={sessionName(batch.ref)}>{sessionName(batch.ref)}</span>
                     {active ?
                       <button type="button" disabled={batch.status === "cancelling"}
                         title={t("sftp:cancelTransfer")} onClick={() => cancelNative(key, batch)}><X size={14}/></button> :
-                      batch.status === "completed" ? <Check size={15}/> : <X size={15}/>}
+                      batch.status === "completed" ? (
+                        <>
+                          {folderTarget && (
+                            <button type="button" title={t("sftp:openFolder")} aria-label={t("sftp:openFolder")}
+                              onClick={() => openLocalPath(folderTarget)}>
+                              <FolderOpen size={14} />
+                            </button>
+                          )}
+                          <Check size={15}/>
+                        </>
+                      ) : <X size={15}/>}
                   </div>
                   <div className={"transfer-center-bar" + (percent === null && active ? " indeterminate" : "")}
                     role="progressbar" aria-valuemin={0} aria-valuemax={percent === null ? undefined : 100}
@@ -359,6 +251,31 @@ export default function TransferCenter({ tabs, onNotice }: Props) {
                       {batch.speed && active ? " · " + batch.speed : ""}</span>
                     <span title={batchError}>{statusLabel}</span>
                   </div>
+                  {isMulti && (
+                    <div className="transfer-center-terminal-files">
+                      {batch.files.slice(0, 6).map((file, idx) => (
+                        <div className="transfer-center-terminal-file" key={`${idx}-${file.name}`}>
+                          <span title={file.name || t("sftp:zmodemRemoteFile")}>{file.name || t("sftp:zmodemRemoteFile")}</span>
+                          <span>{file.total != null ? formatSize(file.total) : "—"}</span>
+                          <span>
+                            {file.status === "completed" ? t("sftp:completed") :
+                              file.status === "skipped" ? t("sftp:zmodemSkipped") :
+                              file.status === "declined" ? t("sftp:zmodemDeclined") :
+                              file.status === "failed" ? t("sftp:failed") :
+                              file.status === "cancelled" ? t("sftp:cancelled") :
+                              file.status === "running" && file.total != null
+                                ? `${Math.min(99, file.total === 0 ? 0 : Math.round(file.bytes / file.total * 100))}%`
+                                : file.status === "running" ? t("sftp:running") : t("sftp:queued")}
+                          </span>
+                        </div>
+                      ))}
+                      {batch.files.length > 6 && (
+                        <div className="transfer-center-terminal-more">
+                          +{batch.files.length - 6} {t("sftp:moreItems")}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {batchError && <div className="transfer-center-terminal-error" title={batchError}>{batchError}</div>}
                 </article>
               );

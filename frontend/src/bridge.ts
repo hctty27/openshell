@@ -88,11 +88,17 @@ type Backend = {
   NativeZmodemInteractiveReadiness(ref: Ref): Promise<import("./types").NativeZmodemReadiness>;
   StartNativeZmodemInteractiveTransfer(ref: Ref, direction: "upload" | "upload-overwrite" | "download", localPath: string, remotePath: string): Promise<void>;
   StartNativeZmodemPassiveTransfer(ref: Ref, selectionId: number, direction: "upload" | "download", localPath: string): Promise<void>;
+  StartZmodemTransfer(ref: Ref, selectionId: number, direction: "upload" | "download", localPaths: string[]): Promise<void>;
+  TriggerZmodemUpload(ref: Ref, localPaths: string[]): Promise<void>;
+  ResetNativeZmodemTerminal(ref: Ref): Promise<void>;
   CancelNativeZmodemSelection(ref: Ref, selectionId: number): Promise<void>;
   CheckNativeZmodemLocalDirectory(path: string): Promise<void>;
   CheckNativeZmodemRemote(ref: Ref, selectionId: number, direction: "upload" | "upload-overwrite" | "download", remotePath: string): Promise<void>;
   CancelNativeZmodemInteractiveTransfer(ref: Ref): Promise<void>;
   NativeZmodemChooseUploadFile(): Promise<string>;
+  NativeZmodemChooseUploadFiles(sessionID: string, sessionName: string): Promise<string[]>;
+  NativeZmodemChooseDownloadDir(sessionID: string, sessionName: string): Promise<string>;
+  OpenLocalPath(path: string): Promise<void>;
 
   ZmodemLocalPlaces(): Promise<{ home: string; roots: string[] }>;
   ResizeTerminal(ref: Ref, cols: number, rows: number): Promise<void>;

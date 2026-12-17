@@ -132,6 +132,9 @@ vi.mock("../bridge", () => ({
     ResizeLocalTerminal: vi.fn(async () => {}),
     CloseLocalTerminal: vi.fn(async () => {}),
     Disconnect: vi.fn(async () => {}),
+    CancelNativeZmodemInteractiveTransfer: vi.fn(async () => {}),
+    CancelNativeZmodemSelection: vi.fn(async () => {}),
+    ResetNativeZmodemTerminal: vi.fn(async () => {}),
   },
   listen: (name: string, callback: (payload: any) => void) => {
     events.listeners.set(name, callback);
@@ -1272,40 +1275,61 @@ test("timed-out remote ZMODEM picker stays locked after its selection release", 
 });
 
 
-test("Bash hook setup locks stdin until current SSH generation completes", async () => {
-  renderTerminal();
+test("Ctrl+C cancels active ZMODEM transfer when no text is selected", async () => {
+  const onZmodemCancel = vi.fn();
+  const { container } = renderTerminal({ onZmodemCancel });
   const term = refs.terms[0];
-  const emit = (payload: unknown) =>
-    act(() => events.listeners.get("ssh:native-zmodem-shell-setup")?.(payload));
-  await waitFor(() => expect(events.listeners.has("ssh:native-zmodem-shell-setup")).toBe(true));
+  const pane = container.querySelector(".terminal-pane")!;
+  const emit = (name: string, payload: unknown) =>
+    act(() => events.listeners.get(name)?.(payload));
 
-  emit({ ref: tab.ref, active: true });
-  expect(term.options.disableStdin).toBe(true);
-  act(() => term.onDataCallback("password-like-data\r"));
-  expect(api.WriteTerminal).not.toHaveBeenCalled();
-
-  emit({ ref: { ...tab.ref!, generation: tab.ref!.generation + 1 }, active: false });
+  emit("ssh:native-zmodem-batch", { ref: tab.ref, id: "t-ctrlc", sequence: 100, active: true });
   expect(term.options.disableStdin).toBe(true);
 
-  emit({ ref: tab.ref, active: false, ready: true });
-  expect(term.options.disableStdin).toBe(false);
+  const cancelEvent = new KeyboardEvent("keydown", {
+    key: "c", ctrlKey: true, bubbles: true, cancelable: true,
+  });
+  pane.dispatchEvent(cancelEvent);
+  expect(cancelEvent.defaultPrevented).toBe(true);
+  expect(onZmodemCancel).toHaveBeenCalledTimes(1);
+
+  term.selected = "some text";
+  const copyKeepEvent = new KeyboardEvent("keydown", {
+    key: "c", ctrlKey: true, bubbles: true, cancelable: true,
+  });
+  pane.dispatchEvent(copyKeepEvent);
+  expect(onZmodemCancel).toHaveBeenCalledTimes(1);
 });
 
-test("failed Bash recovery initialization remains locked after setup ends", async () => {
-  renderTerminal();
+test("Reset terminal button calls ResetNativeZmodemTerminal and ssh:native-zmodem-recovered unlocks stdin", async () => {
+  renderTerminal({ onReconnect: vi.fn() });
   const term = refs.terms[0];
   const emit = (name: string, payload: unknown) =>
     act(() => events.listeners.get(name)?.(payload));
-  await waitFor(() => expect(events.listeners.has("ssh:native-zmodem-shell-setup")).toBe(true));
 
-  emit("ssh:native-zmodem-shell-setup", { ref: tab.ref, active: true });
-  emit("ssh:native-zmodem-unsupported", {
-    ref: tab.ref, error: "Bash hook failed, SSH session requires reconnection",
-  });
-  emit("ssh:native-zmodem-shell-setup", { ref: tab.ref, active: false, ready: false });
+  emit("ssh:native-zmodem-unsupported", { ref: tab.ref, error: "protocol failed" });
   expect(term.options.disableStdin).toBe(true);
-  act(() => term.onDataCallback("pwd\r"));
-  expect(api.WriteTerminal).not.toHaveBeenCalled();
+  const alert = await screen.findByRole("alert");
+  fireEvent.click(within(alert).getByRole("button", { name: "重置终端" }));
+  await waitFor(() => expect(api.ResetNativeZmodemTerminal).toHaveBeenCalledWith(tab.ref));
+
+  emit("ssh:native-zmodem-recovered", { ref: tab.ref });
+  expect(term.options.disableStdin).toBe(false);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("right-click opens context menu when rightClickPaste is disabled and mouse tracking is off", async () => {
+  const onZmodemSendFiles = vi.fn();
+  const { container } = renderTerminal({ rightClickPaste: false, onZmodemSendFiles });
+  const pane = container.querySelector(".terminal-pane")!;
+  refs.terms[0].modes.mouseTrackingMode = "none";
+
+  fireEvent.contextMenu(pane, { clientX: 50, clientY: 60 });
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getByRole("menuitem", { name: "粘贴" })).toBeTruthy();
+  expect(within(menu).getByRole("menuitem", { name: "查找" })).toBeTruthy();
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "通过 ZMODEM 发送文件 (rz)" }));
+  expect(onZmodemSendFiles).toHaveBeenCalledOnce();
 });
 
 test("connection failures show an in-tab panel with retry and edit actions", async () => {

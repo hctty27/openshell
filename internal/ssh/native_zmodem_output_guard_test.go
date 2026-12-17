@@ -46,7 +46,7 @@ func TestNativeOnlyOutputGuardPreservesOrdinaryTerminalOutput(t *testing.T) {
 }
 
 
-func TestNativeOnlyOutputGuardQuarantinesSuspectedCorruptedHandshake(t *testing.T) {
+func TestNativeOnlyOutputGuardPassesCorruptedSequenceWithoutQuarantine(t *testing.T) {
 	var visible bytes.Buffer
 	notifications := 0
 	guard := newNativeOnlyOutputGuard(&visible, func() { notifications++ })
@@ -55,11 +55,12 @@ func TestNativeOnlyOutputGuardQuarantinesSuspectedCorruptedHandshake(t *testing.
 	for _, chunk := range [][]byte{fake[:4], fake[4:9], fake[9:]} {
 		if _, err := guard.Write(chunk); err != nil { t.Fatal(err) }
 	}
-	if _, err := guard.Write([]byte("more binary-like output")); err != nil { t.Fatal(err) }
-	if notifications != 1 {
-		t.Fatalf("corrupted unsolicited protocol was allowed to reach xterm: notices=%d", notifications)
+	if _, err := guard.Write([]byte("more normal output")); err != nil { t.Fatal(err) }
+	if notifications != 0 {
+		t.Fatalf("corrupted sequence unexpectedly triggered ZMODEM fallback: notices=%d", notifications)
 	}
-	if visible.String() != "shell:" {
-		t.Fatalf("ZMODEM bytes escaped the fail-closed guard: %q", visible.String())
+	want := "shell:**\x18B0100000000aa50more normal output"
+	if visible.String() != want {
+		t.Fatalf("normal output after corrupted header was dropped: got %q, want %q", visible.String(), want)
 	}
 }

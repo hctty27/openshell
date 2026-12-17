@@ -23,6 +23,7 @@ import {
   Columns2,
   Rows2,
   Sparkles,
+  Upload,
 } from "lucide-react";
 import { api, desktop, listen, errorText } from "./bridge";
 import { decodeAppError } from "./i18n/errors";
@@ -41,6 +42,9 @@ import type {
   Theme,
   QuickCommand,
   XshellImportPreview,
+  ZmodemDownloadMode,
+  ZmodemConflictPolicy,
+  TerminalDropAction,
 } from "./types";
 import SessionTree from "./components/SessionTree";
 import SessionPicker from "./components/SessionPicker";
@@ -60,6 +64,7 @@ import { useSplitWorkspace } from "./features/terminal/useSplitWorkspace";
 import { setTerminalSearchState, toggleTerminalSearchOpen } from "./features/terminal/searchState";
 import { useTabSplitDrop } from "./features/terminal/useTabSplitDrop";
 import { useTransferActivity } from "./features/transfers/useTransferActivity";
+import { useNativeZmodemTransfers, zmodemRefKey } from "./features/transfers/useNativeZmodemTransfers";
 import QuickCommandBar from "./components/QuickCommandBar";
 import QuickCommandManager from "./components/QuickCommandManager";
 import { quickCommandTerminalInput } from "./quickCommands";
@@ -219,6 +224,19 @@ function Workspace({ initialState }: { initialState: AppState }) {
     ),
     [confirmMultilinePaste, setConfirmMultilinePaste] = useState(
       initialState.confirmMultilinePaste !== false,
+    ),
+    [zmodemDownloadMode, setZmodemDownloadMode] = useState<ZmodemDownloadMode>(
+      initialState.zmodemDownloadMode === "auto" ? "auto" : "ask",
+    ),
+    [zmodemConflictPolicy, setZmodemConflictPolicy] = useState<ZmodemConflictPolicy>(
+      initialState.zmodemConflictPolicy === "overwrite" || initialState.zmodemConflictPolicy === "skip"
+        ? initialState.zmodemConflictPolicy : "rename",
+    ),
+    [zmodemAutoClose, setZmodemAutoClose] = useState(
+      initialState.zmodemAutoClose === true,
+    ),
+    [terminalDropAction, setTerminalDropAction] = useState<TerminalDropAction>(
+      initialState.terminalDropAction === "sftp" ? "sftp" : "zmodem",
     ),
     [showQuickCommandManager, setShowQuickCommandManager] = useState(false),
     [quickCommandFocus, setQuickCommandFocus] = useState(0),
@@ -489,6 +507,35 @@ function Workspace({ initialState }: { initialState: AppState }) {
   const aiPinned = aiSidebarMode === "pinned";
   const aiOpen = aiPinned || aiAutoOpen;
   const notify = (error: unknown) => setToast(error);
+  const terminalDropActionRef = useRef(terminalDropAction);
+  terminalDropActionRef.current = terminalDropAction;
+  const {
+    batches: nativeBatches,
+    dismissedOverlays,
+    cancelBatch: cancelNativeBatch,
+    dismissOverlay: dismissNativeOverlay,
+    openLocalPath,
+  } = useNativeZmodemTransfers({
+    autoClose: zmodemAutoClose,
+    onNotice: notify,
+    errorText,
+  });
+  const startQuickZmodemUpload = (tab: Tab) => {
+    if (!tab.ref || tab.status !== "connected") return;
+    const ref = tab.ref;
+    void (async () => {
+      try {
+        const paths = await api.NativeZmodemChooseUploadFiles(tab.session.id, tab.session.name);
+        if (paths && paths.length > 0) {
+          await api.TriggerZmodemUpload(ref, paths);
+        }
+      } catch (error) {
+        notify(error);
+      } finally {
+        setTransferFocusRequest({ ref });
+      }
+    })();
+  };
   // A stale failure toast from an earlier attempt must not linger over a
   // new login prompt.
   const loginTabID = login?.tab.id;
@@ -560,11 +607,15 @@ function Workspace({ initialState }: { initialState: AppState }) {
         item.id === (pane?.dataset.tabId || activeIDRef.current));
       if (!tab?.ref || tab.status !== "connected") return;
       const ref = tab.ref;
+      if (!isRemotePanel && terminalDropActionRef.current === "zmodem") {
+        void api.TriggerZmodemUpload(ref, paths).catch(notify);
+        return;
+      }
       void (async () => {
         const home = await api.SFTPHome(ref);
         const directory = isRemotePanel
           ? (remoteUploadDirs.current[tab.id] || home.remote)
-          : home.remote;
+          : (tab.cwdReported && tab.cwd ? tab.cwd : home.remote);
         const approved = await dropDialogs.current.confirm({
           title: tr("sftp:confirmDropTitle"),
           description: tr("sftp:confirmDropDescription", {
@@ -606,6 +657,13 @@ function Workspace({ initialState }: { initialState: AppState }) {
       setAutoCopySelection(data.autoCopySelection === true);
       setRightClickPaste(data.rightClickPaste === true);
       setConfirmMultilinePaste(data.confirmMultilinePaste !== false);
+      setZmodemDownloadMode(data.zmodemDownloadMode === "auto" ? "auto" : "ask");
+      setZmodemConflictPolicy(
+        data.zmodemConflictPolicy === "overwrite" || data.zmodemConflictPolicy === "skip"
+          ? data.zmodemConflictPolicy : "rename",
+      );
+      setZmodemAutoClose(data.zmodemAutoClose === true);
+      setTerminalDropAction(data.terminalDropAction === "sftp" ? "sftp" : "zmodem");
       setLogHighlights(data.logHighlights === true);
       setSplitRatio(Math.min(80, Math.max(20, data.splitRatio ?? 50)));
       if (data.fontSize)
@@ -1203,7 +1261,10 @@ function Workspace({ initialState }: { initialState: AppState }) {
     >
       <WindowTitleBar tabs={tabs}
         onSettings={() => setDialog({ kind: "settings" })}
-        onNotice={notify} />
+        onNotice={notify}
+        nativeBatches={nativeBatches}
+        onCancelNative={cancelNativeBatch}
+        onOpenLocalPath={openLocalPath} />
       <div className="app-body">
       <div
             ref={sidebarDockRef}
@@ -1431,6 +1492,16 @@ function Workspace({ initialState }: { initialState: AppState }) {
                   <Sparkles size={14} />
                 </button>
                 <button
+                  title={tr("terminal:sendFilesViaZmodem")}
+                  aria-label={tr("terminal:sendFilesViaZmodem")}
+                  disabled={active?.status !== "connected"}
+                  onClick={() => {
+                    if (active) startQuickZmodemUpload(active);
+                  }}
+                >
+                  <Upload size={14} />
+                </button>
+                <button
                   className="workspace-panel-toggle"
                   title={tr(showSFTP ? "sftp:closeFilePanel" : "sftp:openFileManager")}
                   aria-label={tr("sftp:fileManager")}
@@ -1535,6 +1606,25 @@ function Workspace({ initialState }: { initialState: AppState }) {
                     setTerminalSearchOpen(current => setTerminalSearchState(current, tab.id, open))
                   }
                   transferFocusRequest={transferFocusRequest ?? undefined}
+                  zmodemBatch={tab.ref ? nativeBatches[zmodemRefKey(tab.ref)] : undefined}
+                  zmodemOverlayDismissed={tab.ref ? Boolean(dismissedOverlays[zmodemRefKey(tab.ref)]) : false}
+                  zmodemAutoClose={zmodemAutoClose}
+                  onZmodemAutoCloseChange={enabled => {
+                    setZmodemAutoClose(enabled);
+                    void api.SavePreference("zmodemAutoClose", String(enabled)).catch(notify);
+                  }}
+                  onZmodemCancel={() => {
+                    if (!tab.ref) return;
+                    const k = zmodemRefKey(tab.ref);
+                    const b = nativeBatches[k];
+                    if (b) cancelNativeBatch(k, b);
+                    else void api.CancelNativeZmodemInteractiveTransfer(tab.ref).catch(notify);
+                  }}
+                  onZmodemDismissOverlay={() => {
+                    if (tab.ref) dismissNativeOverlay(zmodemRefKey(tab.ref));
+                  }}
+                  onZmodemOpenLocalPath={openLocalPath}
+                  onZmodemSendFiles={() => startQuickZmodemUpload(tab)}
                   onRetry={() => {
                     const current = tabsRef.current.find(item => item.id === tab.id);
                     if (current) manualConnect(current);
@@ -1826,6 +1916,14 @@ function Workspace({ initialState }: { initialState: AppState }) {
           disconnectBehavior={state.disconnectBehavior}
           localShell={state.localShell}
           preserveTerminalHistory={state.preserveTerminalHistory}
+          zmodemDownloadMode={zmodemDownloadMode}
+          onZmodemDownloadMode={setZmodemDownloadMode}
+          zmodemConflictPolicy={zmodemConflictPolicy}
+          onZmodemConflictPolicy={setZmodemConflictPolicy}
+          zmodemAutoClose={zmodemAutoClose}
+          onZmodemAutoClose={setZmodemAutoClose}
+          terminalDropAction={terminalDropAction}
+          onTerminalDropAction={setTerminalDropAction}
         />
       )}
       {showQuickCommandManager && (
@@ -1995,7 +2093,7 @@ function Workspace({ initialState }: { initialState: AppState }) {
           </footer>
         </ModalSurface>
       )}
-      <ZmodemFilePicker activeRef={active?.ref ?? undefined} onNotice={notify}
+      <ZmodemFilePicker activeRef={active?.ref ?? undefined} downloadMode={zmodemDownloadMode} onNotice={notify}
         onClosed={ref => setTransferFocusRequest({ ref })} />
        
       {!!notice && !toast && (

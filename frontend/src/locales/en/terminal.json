@@ -105,6 +105,11 @@
   "connectionFailedTitle": "Could not connect to {{name}}",
   "connectionLostTitle": "Connection to {{name}} ended",
   "nativeZmodemReconnectTitle": "The terminal needs to reconnect",
-  "nativeZmodemReconnectHint": "The SSH connection is still open and finished files are saved. Terminal input stays locked so leftover ZMODEM data cannot reach the shell; reconnect to continue typing.",
-  "nativeZmodemReconnect": "Reconnect"
+  "nativeZmodemReconnectHint": "The SSH connection is still open and finished files are saved. Terminal input stays locked so leftover ZMODEM data cannot reach the shell; click Reset terminal or reconnect to continue typing.",
+  "nativeZmodemReconnect": "Reconnect",
+  "nativeZmodemResetTerminal": "Reset terminal",
+  "sendFilesViaZmodem": "Send files via ZMODEM (rz)",
+  "contextCopy": "Copy",
+  "contextPaste": "Paste",
+  "contextFind": "Find"
 }

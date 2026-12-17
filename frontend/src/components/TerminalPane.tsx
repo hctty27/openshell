@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { TERMINAL_FOCUS_EVENT } from "../features/terminalFocus";
-import { AlertTriangle, Pencil, RotateCcw, Sparkles, X } from "lucide-react";
+import { AlertTriangle, ClipboardCopy, ClipboardPaste, Pencil, RotateCcw, Search, Sparkles, Upload, X } from "lucide-react";
 import { message } from "../i18n/message";
 import { t } from "../i18n";
 import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
@@ -15,9 +15,12 @@ import { TerminalOutputAcknowledger } from "../features/terminal/terminalOutputA
 import { recordTerminalWrite } from "../features/diagnostics/collector";
 import { Browser, Clipboard, Events } from "@wailsio/runtime";
 import type { Tab, Ref, Theme, TerminalTheme, DisconnectBehavior, LocalShell } from "../types";
+import type { NativeZmodemBatch } from "../features/transfers/useNativeZmodemTransfers";
 import { resolveTerminalTheme } from "../terminalThemes";
 import { buildRemoteCdCommand, decideCloneDirectoryAction, parseOsc7Directory, parseOsc1337Directory, parseOscTitleDirectory } from "../terminalCwd";
 import { useDialogs } from "./DialogProvider";
+import FloatingContextMenu, { type ContextMenuAction } from "./FloatingContextMenu";
+import ZmodemTransferOverlay from "./ZmodemTransferOverlay";
 import { getTerminalEdgeBackground } from "../features/terminal/edgeBackground";
 import { calculateGridCenteringCorrection, calculateTerminalGeometry } from "../features/terminal/terminalGeometry";
 const TERMINAL_SCROLLBAR_WIDTH = 8;
@@ -59,6 +62,14 @@ interface Props {
   onEditSession?(): void;
   /** Reconnect a live SSH tab whose terminal was left unsafe by ZMODEM. */
   onReconnect?(): void;
+  zmodemBatch?: NativeZmodemBatch;
+  zmodemOverlayDismissed?: boolean;
+  zmodemAutoClose?: boolean;
+  onZmodemAutoCloseChange?(enabled: boolean): void;
+  onZmodemCancel?(): void;
+  onZmodemDismissOverlay?(): void;
+  onZmodemOpenLocalPath?(path: string): void;
+  onZmodemSendFiles?(): void;
 }
 export default function TerminalPane(p: Props) {
   const callbackProps = useRef(p);
@@ -89,6 +100,8 @@ function TerminalPaneImpl(p: Props & { callbackProps: { current: Props } }) {
   const nativeTransferFinished = useRef(new Set<string>());
   const nativeSelectionID = useRef(0);
   const nativeSelectionLastSeen = useRef(0);
+  const pasteActionRef = useRef<(() => void) | null>(null);
+  const copyActionRef = useRef<((text: string) => void) | null>(null);
   const terminalMode = p.tab.status === "connected" && p.tab.ref ? "ssh"
     : p.tab.ref && p.tab.everConnected && ["disconnected", "error"].includes(p.tab.status)
       ? (p.tab.localFallbackPending || p.disconnectBehavior === "retain" || p.disconnectBehavior === "close" ? "offline" : "local")
@@ -100,8 +113,10 @@ function TerminalPaneImpl(p: Props & { callbackProps: { current: Props } }) {
   // A ZMODEM transfer (or its picker) that ended without proof that the
   // remote shell is back leaves terminal input locked. The SSH connection
   // stays up - the file may already be saved - and the user decides when
-  // to reconnect, instead of OpenShell disconnecting on its own.
+  // to reconnect or reset, instead of OpenShell disconnecting on its own.
   const [nativeRecovery, setNativeRecovery] = useState<{ ref: Ref; error: string } | null>(null);
+  const [resettingNativeTerminal, setResettingNativeTerminal] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const showNativeRecovery = !!nativeRecovery && p.tab.status === "connected" && !!p.tab.ref &&
     nativeRecovery.ref.tabId === p.tab.ref.tabId && nativeRecovery.ref.generation === p.tab.ref.generation;
   const [searchText, setSearchText] = useState("");
@@ -353,14 +368,6 @@ function TerminalPaneImpl(p: Props & { callbackProps: { current: Props } }) {
       nativeTransferActive.current = nativeSelectionID.current > 0 || nativeTransferIDs.current.size > 0;
       syncTransferInput();
     };
-    const offBashHookSetup = listen("ssh:native-zmodem-shell-setup", (event: {
-      ref?: Ref; active?: boolean; ready?: boolean;
-    }) => {
-      if (!event?.ref || !matchesConnection(event.ref)) return;
-      if (event.active === true) nativeTransferIDs.current.add("bash-hook-setup");
-      else if (event.active === false) nativeTransferIDs.current.delete("bash-hook-setup");
-      updateNativeInputLock();
-    });
     const offNativeIntent = listen("ssh:native-zmodem-auto-intent", (event: {
       ref?: Ref; selectionId?: number;
     }) => {
@@ -425,6 +432,18 @@ function TerminalPaneImpl(p: Props & { callbackProps: { current: Props } }) {
       nativeTransferIDs.current.add("unsafe-protocol");
       updateNativeInputLock();
       setNativeRecovery({ ref: event.ref, error: event.error ?? "" });
+    });
+    const offNativeRecovered = listen("ssh:native-zmodem-recovered", (event: {
+      ref?: Ref;
+    }) => {
+      if (!event?.ref || !matchesConnection(event.ref)) return;
+      nativeTransferIDs.current.clear();
+      nativeSelectionID.current = 0;
+      updateNativeInputLock();
+      setNativeRecovery(null);
+      requestAnimationFrame(() => {
+        if (!disposed && callbacks.current.active && terminal.current === term) term.focus();
+      });
     });
     const offDisconnected = listen("ssh:disconnected", (disconnectedRef: Ref) => {
       if (!matchesConnection(disconnectedRef)) return;
@@ -514,9 +533,10 @@ function TerminalPaneImpl(p: Props & { callbackProps: { current: Props } }) {
         if (!disposed) callbacks.current.onNotice(error);
       });
     };
+    copyActionRef.current = copyToClipboard;
     const paneElement = container.current.parentElement ?? container.current;
     const onMouseDown = (event: MouseEvent) => {
-      if ((event.target as HTMLElement).closest(".terminal-find, .terminal-transfer-indicator, .terminal-pane-undock")) return;
+      if ((event.target as HTMLElement).closest(".terminal-find, .terminal-transfer-indicator, .terminal-pane-undock, .zmodem-transfer-card, .terminal-connection-error")) return;
       if (callbacks.current.visible ?? callbacks.current.active) callbacks.current.onActivate?.();
       // Clipboard gestures take priority over TUI mouse reporting when enabled.
       // Capture the button press before xterm.js sends it to the remote app.
@@ -601,8 +621,41 @@ function TerminalPaneImpl(p: Props & { callbackProps: { current: Props } }) {
         pastePending = false;
       }
     };
+    pasteActionRef.current = () => { void pasteFromClipboard(); };
+    const isCancelZmodemShortcut = (event: KeyboardEvent) =>
+      callbacks.current.active &&
+      terminalMode === "ssh" &&
+      Boolean(ref) &&
+      nativeTransferActive.current &&
+      event.ctrlKey &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      event.key.toLowerCase() === "c" &&
+      !term.getSelection();
+    const cancelActiveZmodemTransfer = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation?.();
+      if (!ref) return;
+      if (nativeTransferIDs.current.size > 0) {
+        if (callbacks.current.onZmodemCancel) callbacks.current.onZmodemCancel();
+        else void api.CancelNativeZmodemInteractiveTransfer(ref).catch(error => {
+          if (!disposed) callbacks.current.onNotice(error);
+        });
+      } else if (nativeSelectionID.current > 0) {
+        void api.CancelNativeZmodemSelection(ref, nativeSelectionID.current).catch(() => {});
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !isCancelZmodemShortcut(event)) return;
+      cancelActiveZmodemTransfer(event);
+    };
     term.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown" || !callbacks.current.active) return true;
+      if (isCancelZmodemShortcut(event)) {
+        if (!event.defaultPrevented) cancelActiveZmodemTransfer(event);
+        return false;
+      }
       if (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return true;
       switch (event.key.toLowerCase()) {
         case "f":
@@ -624,12 +677,21 @@ function TerminalPaneImpl(p: Props & { callbackProps: { current: Props } }) {
       }
     });
     const onContextMenu = (event: MouseEvent) => {
-      if (!callbacks.current.active || !callbacks.current.rightClickPaste || event.altKey) return;
-      if ((event.target as HTMLElement).closest(".terminal-find, .terminal-transfer-indicator")) return;
-      event.preventDefault();
-      event.stopPropagation();
-      void pasteFromClipboard();
+      if (!callbacks.current.active || event.altKey) return;
+      if ((event.target as HTMLElement).closest(".terminal-find, .terminal-transfer-indicator, .zmodem-transfer-card, .terminal-connection-error")) return;
+      if (callbacks.current.rightClickPaste) {
+        event.preventDefault();
+        event.stopPropagation();
+        void pasteFromClipboard();
+        return;
+      }
+      if (terminalMode === "ssh" && term.modes.mouseTrackingMode === "none") {
+        event.preventDefault();
+        event.stopPropagation();
+        setContextMenu({ x: event.clientX, y: event.clientY });
+      }
     };
+    paneElement.addEventListener("keydown", onKeyDown, true);
     paneElement.addEventListener("mousedown", onMouseDown, true);
     document.addEventListener("mouseup", onMouseUp, true);
     paneElement.addEventListener("contextmenu", onContextMenu, true);
@@ -695,6 +757,9 @@ function TerminalPaneImpl(p: Props & { callbackProps: { current: Props } }) {
     });
     return () => {
       disposed = true;
+      copyActionRef.current = null;
+      pasteActionRef.current = null;
+      setContextMenu(null);
       if (alignmentFrame) cancelAnimationFrame(alignmentFrame);
       if (edgeBackgroundFrame) cancelAnimationFrame(edgeBackgroundFrame);
       if (refreshEdgeBackground.current === syncEdgeBackground) refreshEdgeBackground.current = () => {};
@@ -707,13 +772,14 @@ function TerminalPaneImpl(p: Props & { callbackProps: { current: Props } }) {
       window.removeEventListener("resize", onWindowResize);
       offWindowGeometryEvents.forEach(off => off());
       off();
-      offBashHookSetup();
       offNativeIntent();
       offNativeSelection();
       offNativeBatch();
       offUnsupported();
+      offNativeRecovered();
       offDisconnected();
       if (local) void api.CloseLocalTerminal(p.tab.id, localID).catch(() => {});
+      paneElement.removeEventListener("keydown", onKeyDown, true);
       paneElement.removeEventListener("mousedown", onMouseDown, true);
       document.removeEventListener("mouseup", onMouseUp, true);
       paneElement.removeEventListener("contextmenu", onContextMenu, true);
@@ -910,6 +976,35 @@ function TerminalPaneImpl(p: Props & { callbackProps: { current: Props } }) {
     callbacks.current.onSearchOpenChange(true);
     searchAddon.current?.findNext(pattern, searchOptions(true));
   };
+  const contextMenuItems: ContextMenuAction[] = [];
+  if (contextMenu) {
+    const selectedText = terminal.current?.getSelection() ?? "";
+    if (selectedText) {
+      contextMenuItems.push({
+        label: t("terminal:contextCopy"),
+        icon: ClipboardCopy,
+        onSelect: () => copyActionRef.current?.(selectedText),
+      });
+    }
+    contextMenuItems.push({
+      label: t("terminal:contextPaste"),
+      icon: ClipboardPaste,
+      onSelect: () => pasteActionRef.current?.(),
+    });
+    contextMenuItems.push({
+      label: t("terminal:contextFind"),
+      icon: Search,
+      onSelect: () => callbacks.current.onSearchOpenChange(true),
+    });
+    if (p.onZmodemSendFiles && !nativeTransferActive.current) {
+      contextMenuItems.push({
+        label: t("terminal:sendFilesViaZmodem"),
+        icon: Upload,
+        separatorBefore: true,
+        onSelect: () => callbacks.current.onZmodemSendFiles?.(),
+      });
+    }
+  }
   return (
     <div data-tab-id={p.tab.id} className={`terminal-pane ${(p.visible ?? p.active) ? "visible" : ""} ${p.active ? "active" : ""}`}
       aria-label={t("terminal:terminal", { name: p.tab.session.name })}
@@ -944,7 +1039,24 @@ function TerminalPaneImpl(p: Props & { callbackProps: { current: Props } }) {
             <p>{t("terminal:nativeZmodemReconnectHint")}</p>
           </div>
           <div className="terminal-connection-error-actions">
-            {p.onReconnect && <button type="button" className="primary" onClick={() => {
+            {p.tab.ref && (
+              <button
+                type="button"
+                className="primary"
+                disabled={resettingNativeTerminal}
+                onClick={() => {
+                  const targetRef = p.tab.ref!;
+                  setResettingNativeTerminal(true);
+                  void api.ResetNativeZmodemTerminal(targetRef)
+                    .then(() => setNativeRecovery(null))
+                    .catch(error => callbacks.current.onNotice(error))
+                    .finally(() => setResettingNativeTerminal(false));
+                }}
+              >
+                <RotateCcw size={14} aria-hidden="true" /> {t("terminal:nativeZmodemResetTerminal")}
+              </button>
+            )}
+            {p.onReconnect && <button type="button" className={p.tab.ref ? undefined : "primary"} onClick={() => {
               setNativeRecovery(null);
               callbacks.current.onReconnect?.();
             }}>
@@ -1012,6 +1124,29 @@ function TerminalPaneImpl(p: Props & { callbackProps: { current: Props } }) {
             onClick={closeSearch}>×</button>
         </div>
       )}
+      {p.zmodemBatch && (
+        <ZmodemTransferOverlay
+          batch={p.zmodemBatch}
+          dismissed={Boolean(p.zmodemOverlayDismissed)}
+          autoClose={Boolean(p.zmodemAutoClose)}
+          onAutoCloseChange={enabled => callbacks.current.onZmodemAutoCloseChange?.(enabled)}
+          onCancel={() => callbacks.current.onZmodemCancel?.()}
+          onDismiss={() => callbacks.current.onZmodemDismissOverlay?.()}
+          onOpenLocalPath={path => callbacks.current.onZmodemOpenLocalPath?.(path)}
+        />
+      )}
+      {contextMenu && container.current && contextMenuItems.length > 0 && (
+        <FloatingContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={contextMenuItems}
+          anchor={container.current}
+          onClose={() => {
+            setContextMenu(null);
+            terminal.current?.focus();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1035,6 +1170,9 @@ const MemoizedTerminalPane = memo(TerminalPaneImpl, (a, b) =>
   a.commandFocusVersion === b.commandFocusVersion &&
   a.searchOpen === b.searchOpen &&
   a.transferFocusRequest === b.transferFocusRequest &&
+  a.zmodemBatch === b.zmodemBatch &&
+  a.zmodemOverlayDismissed === b.zmodemOverlayDismissed &&
+  a.zmodemAutoClose === b.zmodemAutoClose &&
   Boolean(a.onUndock) === Boolean(b.onUndock) &&
   a.paneBounds?.left === b.paneBounds?.left &&
   a.paneBounds?.top === b.paneBounds?.top &&

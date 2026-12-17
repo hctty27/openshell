@@ -34,6 +34,7 @@ type nativeTerminalInboundSink struct {
 	expected  byte
 	meter     *nativeZmodemIOMeter
 	activity func()
+	handoff   io.Writer
 	activated bool
 	finished  bool
 }
@@ -59,7 +60,11 @@ func (r *nativeTerminalInboundReader) Close() error {
 func (s *nativeTerminalInboundSink) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	if s.finished {
+		handoff := s.handoff
 		s.mu.Unlock()
+		if handoff != nil {
+			return handoff.Write(p)
+		}
 		return len(p), nil // never fall back to the visible terminal
 	}
 	if !s.activated {
@@ -78,6 +83,7 @@ func (s *nativeTerminalInboundSink) Write(p []byte) (int, error) {
 		s.activated = true
 		close(s.ready)
 	}
+	handoff := s.handoff
 	s.mu.Unlock()
 	started := time.Time{}
 	if s.meter != nil { started = time.Now() }
@@ -91,6 +97,12 @@ func (s *nativeTerminalInboundSink) Write(p []byte) (int, error) {
 			s.finished = true
 		}
 		s.mu.Unlock()
+		if handoff != nil {
+			if n < len(p) {
+				_, _ = handoff.Write(p[n:])
+			}
+			return len(p), nil
+		}
 		// Rust may close its inbound pipe while SSH stdout is still active.
 		// Report the task failure without surfacing it as a session stdout
 		// error. Keep all subsequent bytes isolated until trusted recovery.

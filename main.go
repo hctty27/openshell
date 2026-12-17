@@ -72,11 +72,6 @@ func main() {
     service.pickNativeZmodemFile = func() (string, error) {
       return desktop.Dialog.OpenFile().SetTitle(service.dialogTitle("Select file for experimental native ZMODEM upload", "选择原生 ZMODEM 上传文件")).PromptForSingleSelection()
     }
-    service.pickNativeZmodemFiles = func() ([]string, error) {
-      return desktop.Dialog.OpenFile().
-        SetTitle(service.dialogTitle("Select files for native ZMODEM upload", "选择多个原生 ZMODEM 上传文件")).
-        PromptForMultipleSelection()
-    }
     service.pickAIUploadFile = func() (string, error) {
       return desktop.Dialog.OpenFile().SetTitle(service.dialogTitle("Select one local file for AI upload", "选择 AI 上传的单个本地文件")).PromptForSingleSelection()
     }
@@ -94,6 +89,21 @@ func main() {
         WebView2CompositionHosting: true,
       },
     })
+    service.pickNativeZmodemFiles = func(dir, title string) ([]string, error) {
+      d := desktop.Dialog.OpenFile().AttachToWindow(window).SetTitle(title)
+      if dir != "" {
+        d.SetDirectory(dir)
+      }
+      return d.PromptForMultipleSelection()
+    }
+    service.pickZmodemDownloadDir = func(dir, title string) (string, error) {
+      d := desktop.Dialog.OpenFile().AttachToWindow(window).SetTitle(title).
+        CanChooseDirectories(true).CanChooseFiles(false).CanCreateDirectories(true)
+      if dir != "" {
+        d.SetDirectory(dir)
+      }
+      return d.PromptForSingleSelection()
+    }
     // A WindowClosing hook must cancel the native close before WebView2 is destroyed.
     // ShouldQuit alone runs too late for the frontend to display its confirmation.
     window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {

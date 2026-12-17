@@ -50,8 +50,18 @@ func runNativeZmodemTerminalSidecarWithProgress(
 	}
 
 	cmd := exec.CommandContext(ctx, executable, direction, path)
+	var extraEnv []string
 	if control := nativeZmodemSkipControl(ctx); control != "" && (direction == "send" || direction == "send-list" || direction == "receive") {
-		cmd.Env = append(os.Environ(), "OPENSHELL_ZMODEM_SKIP_FILE="+control)
+		extraEnv = append(extraEnv, "OPENSHELL_ZMODEM_SKIP_FILE="+control)
+	}
+	if policy := nativeZmodemConflictPolicy(ctx); policy != "" && direction == "receive" {
+		extraEnv = append(extraEnv, "OPENSHELL_ZMODEM_CONFLICT="+policy)
+	}
+	if prefix := nativeZmodemTempPrefix(ctx); prefix != "" && direction == "receive" {
+		extraEnv = append(extraEnv, "OPENSHELL_ZMODEM_TEMP_PREFIX="+prefix)
+	}
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
 	}
 	configureNativeZmodemSidecar(cmd)
 	cmd.WaitDelay = nativeZmodemShutdownTimeout

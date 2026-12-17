@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver as ChannelReceiver};
 use std::thread;
@@ -26,6 +26,88 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 // advertises nonstop I/O. zmodem2 defaults to 10, which bounds uploads to
 // about 10 KiB per round trip (3 MiB took 105 s at 300 ms RTT).
 const DEFAULT_STREAMING_WINDOW: usize = 256;
+const INCOMING_READ_BYTES: usize = 32 * 1024;
+const WIRE_SCRATCH_BYTES: usize = 16 * 1024;
+const FILE_BUF_BYTES: usize = 256 * 1024;
+const DEFAULT_TEMP_PREFIX: &str = ".openshell-zmodem-";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ConflictPolicy {
+    Rename,
+    RenameDot,
+    Overwrite,
+    Skip,
+    Error,
+}
+
+fn parse_conflict_policy(raw: &str) -> io::Result<ConflictPolicy> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "rename" => Ok(ConflictPolicy::Rename),
+        "rename-dot" => Ok(ConflictPolicy::RenameDot),
+        "overwrite" => Ok(ConflictPolicy::Overwrite),
+        "skip" => Ok(ConflictPolicy::Skip),
+        "error" => Ok(ConflictPolicy::Error),
+        _ => Err(io::Error::new(io::ErrorKind::InvalidInput, "unsupported ZMODEM conflict policy")),
+    }
+}
+
+fn receive_conflict_policy(explicit: Option<&str>, legacy_rename: bool) -> io::Result<ConflictPolicy> {
+    if let Some(raw) = explicit {
+        return parse_conflict_policy(raw);
+    }
+    if let Ok(raw) = env::var("OPENSHELL_ZMODEM_CONFLICT") {
+        if !raw.trim().is_empty() {
+            return parse_conflict_policy(&raw);
+        }
+    }
+    if legacy_rename {
+        Ok(ConflictPolicy::RenameDot)
+    } else {
+        Ok(ConflictPolicy::Error)
+    }
+}
+
+fn temp_file_prefix() -> String {
+    let Ok(raw) = env::var("OPENSHELL_ZMODEM_TEMP_PREFIX") else {
+        return DEFAULT_TEMP_PREFIX.to_owned();
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || !trimmed.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        || trimmed == "."
+        || trimmed == ".."
+    {
+        return DEFAULT_TEMP_PREFIX.to_owned();
+    }
+    trimmed.to_owned()
+}
+
+struct TempFileGuard {
+    path: Option<PathBuf>,
+}
+
+impl TempFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    fn disarm(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
 
 fn handshake_timeout() -> Duration {
     env::var("OPENSHELL_ZMODEM_HANDSHAKE_TIMEOUT_MS").ok()
@@ -147,6 +229,11 @@ fn report_file_start(index: usize, name: &str, size: Option<u64>) {
     eprintln!("OSZF\tstart\t{index}\t{advertised}\t{hex_name}");
 }
 
+fn report_file_saved(index: usize, final_name: &str) {
+    let hex_name = final_name.as_bytes().iter().map(|b| format!("{b:02x}")).collect::<String>();
+    eprintln!("OSZF\tsaved\t{index}\t{hex_name}");
+}
+
 fn report_file_bytes(kind: &str, index: usize, processed: u64) {
     eprintln!("OSZF\t{kind}\t{index}\t{processed}");
 }
@@ -173,7 +260,7 @@ fn incoming_wire() -> ChannelReceiver<io::Result<Vec<u8>>> {
     thread::spawn(move || {
         let mut input = io::stdin().lock();
         loop {
-            let mut bytes = vec![0; 4096];
+            let mut bytes = vec![0; INCOMING_READ_BYTES];
             match input.read(&mut bytes) {
                 Ok(0) => break,
                 Ok(size) => {
@@ -318,7 +405,7 @@ fn send(paths: &[PathBuf]) -> Result<(), Box<dyn std::error::Error>> {
     sender.start_file(upload_info(&files[0]))?;
     let rx = incoming_wire();
     let mut waiting = VecDeque::<u8>::new();
-    let mut wire_scratch = Vec::<u8>::with_capacity(2048);
+    let mut wire_scratch = Vec::<u8>::with_capacity(WIRE_SCRATCH_BYTES);
     let mut output = ExperimentalWireWriter::new(io::stdout().lock(), experimental_wire_batch_bytes()?);
     let mut file_scratch = Vec::<u8>::new();
     let mut next_file_offset = 0u64;
@@ -403,7 +490,7 @@ fn send(paths: &[PathBuf]) -> Result<(), Box<dyn std::error::Error>> {
                 if session_completed { return Ok(()); }
                 if receive_wire(&rx, &mut waiting)? {
                     wire_scratch.clear();
-                    wire_scratch.extend(waiting.iter().take(2048).copied());
+                    wire_scratch.extend(waiting.iter().take(WIRE_SCRATCH_BYTES).copied());
                     let used = sender.submit_wire(&wire_scratch)?;
                     if used > 0 { activity.touch(); }
                     waiting.drain(..used);
@@ -510,18 +597,88 @@ impl Drop for ReceiverDiagnostics {
     }
 }
 
-fn receive(dir: &Path, auto_rename: bool) -> Result<(), Box<dyn std::error::Error>> {
+fn numbered_candidate(dir: &Path, name: &str, number: u32, dot_style: bool) -> io::Result<(PathBuf, String)> {
+    let original = Path::new(name);
+    let stem = original
+        .file_stem()
+        .and_then(|v| v.to_str())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid filename stem"))?;
+    let ext = original.extension().and_then(|v| v.to_str());
+    let alternative = match (dot_style, ext) {
+        (true, Some(ext)) => format!("{stem}.{number}.{ext}"),
+        (true, None) => format!("{stem}.{number}"),
+        (false, Some(ext)) => format!("{stem}({number}).{ext}"),
+        (false, None) => format!("{stem}({number})"),
+    };
+    Ok((dir.join(&alternative), alternative))
+}
+
+fn link_or_rename(temp: &Path, target: &Path) -> io::Result<()> {
+    match fs::hard_link(temp, target) {
+        Ok(()) => {
+            let _ = fs::remove_file(temp);
+            Ok(())
+        }
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Err(err),
+        Err(err) => {
+            // Fall back to atomic rename on filesystems without hard links (e.g. FAT32/exFAT)
+            // only if the target still does not exist.
+            match fs::symlink_metadata(target) {
+                Ok(_) => Err(io::Error::new(io::ErrorKind::AlreadyExists, "destination already exists")),
+                Err(meta_err) if meta_err.kind() == io::ErrorKind::NotFound => fs::rename(temp, target),
+                Err(_) => Err(err),
+            }
+        }
+    }
+}
+
+fn publish_temp_file(temp: &Path, dir: &Path, name: &str, policy: ConflictPolicy) -> io::Result<String> {
+    match policy {
+        ConflictPolicy::Overwrite => {
+            let target = dir.join(name);
+            fs::rename(temp, &target)?;
+            Ok(name.to_owned())
+        }
+        ConflictPolicy::Error | ConflictPolicy::Skip => {
+            let target = dir.join(name);
+            link_or_rename(temp, &target)?;
+            Ok(name.to_owned())
+        }
+        ConflictPolicy::Rename | ConflictPolicy::RenameDot => {
+            let dot_style = policy == ConflictPolicy::RenameDot;
+            let primary = dir.join(name);
+            match link_or_rename(temp, &primary) {
+                Ok(()) => return Ok(name.to_owned()),
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(err) => return Err(err),
+            }
+            for number in 1..=9999 {
+                let (candidate, alt_name) = numbered_candidate(dir, name, number, dot_style)?;
+                match link_or_rename(temp, &candidate) {
+                    Ok(()) => return Ok(alt_name),
+                    Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(err) => return Err(err),
+                }
+            }
+            Err(io::Error::new(io::ErrorKind::AlreadyExists, "could not allocate a unique download filename"))
+        }
+    }
+}
+
+fn receive(dir: &Path, policy: ConflictPolicy) -> Result<(), Box<dyn std::error::Error>> {
     let mut receiver = Receiver::with_flow_control(0, true)?;
-    let manual_accept = env::var_os("OPENSHELL_ZMODEM_SKIP_FILE").is_some();
+    let manual_skip_file = env::var_os("OPENSHELL_ZMODEM_SKIP_FILE").is_some();
+    let manual_accept = manual_skip_file || policy == ConflictPolicy::Skip;
     if manual_accept { receiver.set_manual_file_accept(true); }
     let rx = incoming_wire();
     let mut waiting = VecDeque::<u8>::new();
-    let mut wire_scratch = Vec::<u8>::with_capacity(2048);
+    let mut wire_scratch = Vec::<u8>::with_capacity(WIRE_SCRATCH_BYTES);
     let mut output = ExperimentalWireWriter::new(io::stdout().lock(), experimental_wire_batch_bytes()?);
-    let mut open_file: Option<(File, PathBuf, PathBuf, u64, Option<u32>)> = None;
+    let mut open_file: Option<(BufWriter<File>, TempFileGuard, String, u64, Option<u32>)> = None;
     let mut completed_files = 0usize;
     let mut seen_files = 0usize;
     let mut skipped_files = 0usize;
+    let mut completed_bytes = 0u64;
     let mut pending_decision: Option<bool> = None;
     let mut session_completed = false;
     let mut progress_at = Instant::now() - PROGRESS_INTERVAL;
@@ -531,6 +688,8 @@ fn receive(dir: &Path, auto_rename: bool) -> Result<(), Box<dyn std::error::Erro
     let mut activity = ActivityClock::new();
     let handshake_started = Instant::now();
     let handshake_limit = handshake_timeout();
+    let temp_prefix = temp_file_prefix();
+    let fsync_enabled = env::var_os("OPENSHELL_ZMODEM_FSYNC").as_deref() == Some(std::ffi::OsStr::new("1"));
 
     while !activity.expired() {
         if seen_files == 0 && handshake_started.elapsed() >= handshake_limit {
@@ -562,20 +721,20 @@ fn receive(dir: &Path, auto_rename: bool) -> Result<(), Box<dyn std::error::Erro
                 file_write_scratch.clear();
                 file_write_scratch.extend_from_slice(data);
                 let received = file_write_scratch.len();
-                let (file, _, _, bytes, max) = open_file.as_mut().ok_or("unexpected file data")?;
+                let (writer, _, _, bytes, max) = open_file.as_mut().ok_or("unexpected file data")?;
                 *bytes += received as u64;
                 if *bytes > MAX_SIZE || max.is_some_and(|size| *bytes > u64::from(size)) {
                     return Err("received file larger than advertised/allowed".into());
                 }
                 let started = if diag.enabled { Some(Instant::now()) } else { None };
-                file.write_all(&file_write_scratch)?;
+                writer.write_all(&file_write_scratch)?;
                 if let Some(started) = started {
                     diag.file_write_ns += started.elapsed().as_nanos();
                     diag.file_bytes += received as u64;
                 }
                 receiver.file_written(received)?;
                 if received > 0 { activity.touch(); }
-                if report_progress(*bytes, received_total, &mut progress_at, false) {
+                if report_progress(completed_bytes + *bytes, completed_bytes + received_total, &mut progress_at, false) {
                     report_file_bytes("progress", seen_files - 1, *bytes);
                 }
             }
@@ -588,68 +747,65 @@ fn receive(dir: &Path, auto_rename: bool) -> Result<(), Box<dyn std::error::Erro
                 let index = seen_files;
                 seen_files += 1;
                 let name = safe_name(info.name)?;
-                if manual_accept && skip_requested(index) {
+                if info.size.is_some_and(|size| checked_file_size(u64::from(size.get())).is_err()) {
+                    return Err("incoming file exceeds the 2 GiB compatibility limit".into());
+                }
+                let advertised = info.size.map(|size| size.get());
+                report_file_start(index, &name, advertised.map(u64::from));
+                let should_skip = (manual_skip_file && skip_requested(index))
+                    || (policy == ConflictPolicy::Skip && dir.join(&name).exists());
+                if should_skip {
                     pending_decision = Some(true);
                     activity.touch();
                     continue;
                 }
-                let mut target = dir.join(&name);
-                if target.exists() && auto_rename {
-                    let original = Path::new(&name);
-                    let stem = original.file_stem().and_then(|v| v.to_str()).ok_or("invalid filename stem")?;
-                    let ext = original.extension().and_then(|v| v.to_str());
-                    let mut free = None;
-                    for number in 1..=9999 {
-                        let alternative = match ext {
-                            Some(ext) => format!("{stem}.{number}.{ext}"),
-                            None => format!("{stem}.{number}"),
-                        };
-                        let candidate = dir.join(alternative);
-                        if !candidate.exists() {
-                            free = Some(candidate);
-                            break;
-                        }
-                    }
-                    target = free.ok_or("could not allocate a unique download filename")?;
-                }
-                if target.exists() {
+                if policy == ConflictPolicy::Error && dir.join(&name).exists() {
                     return Err("destination already exists (no overwrite)".into());
                 }
-                if info.size.is_some_and(|size| checked_file_size(u64::from(size.get())).is_err()) {
-                    return Err("incoming file exceeds the 2 GiB compatibility limit".into());
-                }
                 let suffix = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-                let temp = dir.join(format!(".openshell-zmodem-{}-{suffix}.part", std::process::id()));
+                let temp = dir.join(format!("{temp_prefix}{}-{index}-{suffix}.part", std::process::id()));
                 let file = OpenOptions::new().write(true).create_new(true).open(&temp)?;
-                let advertised = info.size.map(|size| size.get());
+                let guard = TempFileGuard::new(temp);
+                let writer = BufWriter::with_capacity(FILE_BUF_BYTES, file);
                 received_total = advertised.map_or(0, u64::from);
-                report_progress(0, received_total, &mut progress_at, true);
-                report_file_start(index, &name, advertised.map(u64::from));
-                open_file = Some((file, temp, target, 0, advertised));
+                report_progress(completed_bytes, completed_bytes + received_total, &mut progress_at, true);
+                open_file = Some((writer, guard, name, 0, advertised));
                 if manual_accept { pending_decision = Some(false); }
                 activity.touch();
             }
             Action::Event(Event::FileCompleted) => {
                 output.flush_pending()?;
-                let (mut file, temp, target, size, advertised) =
+                let (mut writer, mut guard, name, size, advertised) =
                     open_file.take().ok_or("file completed without start")?;
                 if advertised.is_some_and(|expected| size != u64::from(expected)) {
                     return Err("received length differs from advertised length".into());
                 }
-                file.flush()?;
-                let started = if diag.enabled { Some(Instant::now()) } else { None };
-                file.sync_all()?;
-                if let Some(started) = started {
-                    diag.file_sync_ns += started.elapsed().as_nanos();
+                writer.flush()?;
+                if fsync_enabled {
+                    let started = if diag.enabled { Some(Instant::now()) } else { None };
+                    writer.get_ref().sync_all()?;
+                    if let Some(started) = started {
+                        diag.file_sync_ns += started.elapsed().as_nanos();
+                    }
                 }
-                drop(file);
-                // Never overwrite another file created between the earlier
-                // path check and the completion of the transfer.
-                fs::hard_link(&temp, &target)?;
-                fs::remove_file(&temp)?;
-                report_progress(size, received_total, &mut progress_at, true);
-                report_file_bytes("completed", seen_files - 1, size);
-                completed_files += 1;
+                drop(writer);
+                let temp = guard.path().ok_or("missing temporary receive file")?.to_path_buf();
+                match publish_temp_file(&temp, dir, &name, policy) {
+                    Ok(saved_name) => {
+                        guard.disarm();
+                        completed_bytes += size;
+                        report_file_saved(seen_files - 1, &saved_name);
+                        report_progress(completed_bytes, completed_bytes, &mut progress_at, true);
+                        report_file_bytes("completed", seen_files - 1, size);
+                        completed_files += 1;
+                    }
+                    Err(err) if policy == ConflictPolicy::Skip && err.kind() == io::ErrorKind::AlreadyExists => {
+                        report_progress(completed_bytes, completed_bytes, &mut progress_at, true);
+                        report_file_bytes("skipped", seen_files - 1, 0);
+                        skipped_files += 1;
+                    }
+                    Err(err) => return Err(err.into()),
+                }
                 activity.touch();
             }
             Action::Event(Event::SessionCompleted) => {
@@ -683,7 +839,7 @@ fn receive(dir: &Path, auto_rename: bool) -> Result<(), Box<dyn std::error::Erro
                 }
                 if have_wire {
                     wire_scratch.clear();
-                    wire_scratch.extend(waiting.iter().take(2048).copied());
+                    wire_scratch.extend(waiting.iter().take(WIRE_SCRATCH_BYTES).copied());
                     let used = receiver.submit_wire(&wire_scratch)?;
                     if used > 0 { activity.touch(); }
                     waiting.drain(..used);
@@ -746,6 +902,11 @@ fn parse_legacy_args(args: &[String], sending: bool) -> Result<(bool, Vec<PathBu
     Ok((rename, paths))
 }
 
+fn run_receive(dir: &str, explicit_policy: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+    let policy = receive_conflict_policy(explicit_policy, false)?;
+    receive(Path::new(dir), policy)
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() == 3 && args[2] == "--version" &&
@@ -758,13 +919,20 @@ fn main() {
             send(&paths.iter().map(PathBuf::from).collect::<Vec<_>>()),
         [_, action, manifest] if action == "send-list" =>
             read_send_manifest(Path::new(manifest)).and_then(|paths| send(&paths)),
-        [_, action, dir] if action == "receive" => receive(Path::new(dir), false),
+        [_, action, dir] if action == "receive" => run_receive(dir, None),
+        [_, action, dir, flag] if action == "receive" && flag.starts_with("--conflict=") =>
+            run_receive(dir, flag.strip_prefix("--conflict=")),
+        [_, action, dir, flag, val] if action == "receive" && flag == "--conflict" =>
+            run_receive(dir, Some(val)),
         [_, action, args @ ..] if action == "compat-sz" =>
             parse_legacy_args(args, true).and_then(|(_, paths)| send(&paths)),
         [_, action, args @ ..] if action == "compat-rz" =>
-            parse_legacy_args(args, false).and_then(|(rename, _)| receive(&env::current_dir()?, rename)),
+            parse_legacy_args(args, false).and_then(|(rename, _)| {
+                let policy = receive_conflict_policy(None, rename)?;
+                receive(&env::current_dir()?, policy)
+            }),
         _ => {
-            eprintln!("Usage: zmodem-sidecar send FILE [FILE ...] | send-list MANIFEST | receive DIRECTORY | compat-rz [-E -e -b -B 32768] | compat-sz [-e -b -B 32768] FILE...");
+            eprintln!("Usage: zmodem-sidecar send FILE [FILE ...] | send-list MANIFEST | receive DIRECTORY [--conflict=rename|overwrite|skip|error] | compat-rz [-E -e -b -B 32768] | compat-sz [-e -b -B 32768] FILE...");
             std::process::exit(2);
         }
     };
@@ -777,7 +945,11 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::remote_declined;
-    use super::{checked_file_size, parse_wire_batch_bytes, read_source_chunk, safe_name, skip_requested_from_path, ActivityClock, ExperimentalWireWriter, INACTIVITY_TIMEOUT, MAX_SIZE};
+    use super::{
+        checked_file_size, parse_conflict_policy, parse_wire_batch_bytes, publish_temp_file,
+        read_source_chunk, safe_name, skip_requested_from_path, ActivityClock, ConflictPolicy,
+        ExperimentalWireWriter, TempFileGuard, INACTIVITY_TIMEOUT, MAX_SIZE,
+    };
     use std::fs::{self, OpenOptions};
     use std::io::{Seek, SeekFrom, Write};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -903,5 +1075,77 @@ mod tests {
         for value in ["readme.txt", "hello-2026.bin", "中文资料.bin"] {
             assert_eq!(safe_name(value.as_bytes()).unwrap(), value);
         }
+    }
+
+    #[test]
+    fn conflict_policy_publish_supports_parenthesized_rename_dot_rename_overwrite_and_error() {
+        assert_eq!(parse_conflict_policy("rename").unwrap(), ConflictPolicy::Rename);
+        assert_eq!(parse_conflict_policy("overwrite").unwrap(), ConflictPolicy::Overwrite);
+        assert_eq!(parse_conflict_policy("skip").unwrap(), ConflictPolicy::Skip);
+        assert!(parse_conflict_policy("unknown").is_err());
+
+        let dir = std::env::temp_dir().join(format!(
+            "openshell-zmodem-publish-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos(),
+        ));
+        fs::create_dir(&dir).unwrap();
+
+        let make_part = |name: &str, data: &[u8]| {
+            let p = dir.join(name);
+            fs::write(&p, data).unwrap();
+            p
+        };
+
+        // First publish creates file.txt
+        assert_eq!(publish_temp_file(&make_part("p0", b"v0"), &dir, "file.txt", ConflictPolicy::Rename).unwrap(), "file.txt");
+        // Next creates file(1).txt, then file(2).txt
+        assert_eq!(publish_temp_file(&make_part("p1", b"v1"), &dir, "file.txt", ConflictPolicy::Rename).unwrap(), "file(1).txt");
+        assert_eq!(publish_temp_file(&make_part("p2", b"v2"), &dir, "file.txt", ConflictPolicy::Rename).unwrap(), "file(2).txt");
+        assert_eq!(fs::read(dir.join("file.txt")).unwrap(), b"v0");
+        assert_eq!(fs::read(dir.join("file(1).txt")).unwrap(), b"v1");
+        assert_eq!(fs::read(dir.join("file(2).txt")).unwrap(), b"v2");
+
+        // Dotfile and extensionless files
+        assert_eq!(publish_temp_file(&make_part("p3", b"e0"), &dir, ".env", ConflictPolicy::Rename).unwrap(), ".env");
+        assert_eq!(publish_temp_file(&make_part("p4", b"e1"), &dir, ".env", ConflictPolicy::Rename).unwrap(), ".env(1)");
+        assert_eq!(publish_temp_file(&make_part("p5", b"r0"), &dir, "README", ConflictPolicy::Rename).unwrap(), "README");
+        assert_eq!(publish_temp_file(&make_part("p6", b"r1"), &dir, "README", ConflictPolicy::Rename).unwrap(), "README(1)");
+
+        // RenameDot preserves legacy compat-rz -E format
+        assert_eq!(publish_temp_file(&make_part("p7", b"d0"), &dir, "one.bin", ConflictPolicy::RenameDot).unwrap(), "one.bin");
+        assert_eq!(publish_temp_file(&make_part("p8", b"d1"), &dir, "one.bin", ConflictPolicy::RenameDot).unwrap(), "one.1.bin");
+
+        // Overwrite replaces existing file atomically
+        assert_eq!(publish_temp_file(&make_part("p9", b"v-new"), &dir, "file.txt", ConflictPolicy::Overwrite).unwrap(), "file.txt");
+        assert_eq!(fs::read(dir.join("file.txt")).unwrap(), b"v-new");
+
+        // Error policy fails if destination exists
+        let err_part = make_part("p10", b"err");
+        assert!(publish_temp_file(&err_part, &dir, "file.txt", ConflictPolicy::Error).is_err());
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn temp_file_guard_removes_partial_file_on_drop() {
+        let path = std::env::temp_dir().join(format!(
+            "openshell-zmodem-guard-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos(),
+        ));
+        fs::write(&path, b"partial").unwrap();
+        {
+            let _guard = TempFileGuard::new(path.clone());
+        }
+        assert!(!path.exists(), "dropping armed TempFileGuard must delete partial file");
+
+        fs::write(&path, b"kept").unwrap();
+        {
+            let mut guard = TempFileGuard::new(path.clone());
+            guard.disarm();
+        }
+        assert!(path.exists(), "disarmed TempFileGuard must keep published file");
+        fs::remove_file(&path).unwrap();
     }
 }

@@ -207,10 +207,9 @@ func (m *Manager) OpenTerminal(ref domain.ConnectionRef, cols, rows int) error {
 		return apperror.New("terminalMissingOrAlreadyOpen", nil)
 	}
 	conn.terminal = session
-	// Passive takeover and Bash recovery are on whenever the native sidecar
-	// is configured. Non-Bash shells are still probed and skipped (no hook).
+	// Passive protocol-stream takeover is enabled whenever the native sidecar
+	// is configured.
 	passiveEnabled := m.nativeAutoSidecar != ""
-	bashRecovery := passiveEnabled
 	m.mu.Unlock()
 	rollback := func(cause error) error {
 		_ = session.Close()
@@ -236,19 +235,13 @@ func (m *Manager) OpenTerminal(ref domain.ConnectionRef, cols, rows int) error {
 	writer := &terminalWriter{m: m, c: conn}
 	onUnsupported := func() {
 		// Called outside the scanner mutex. Revoke any pending passive
-		// selection immediately on a malformed frame or prebuffer overflow.
+		// selection immediately on a prebuffer overflow or unclaimable frame.
 		// The generation check suppresses stale SSH notifications.
 		m.failNativePassiveGuard(ref, conn)
 	}
-	var legacy io.Writer = writer
-	var bashFilter *nativePassiveBashHookFilter
-	if bashRecovery {
-		bashFilter = newNativePassiveBashHookFilter(writer)
-		legacy = bashFilter
-	}
-	guard := newNativeOnlyOutputGuard(legacy, onUnsupported)
+	guard := newNativeOnlyOutputGuard(writer, onUnsupported)
 	if passiveEnabled {
-		guard = newNativeOnlyOutputGuardPassive(legacy, onUnsupported,
+		guard = newNativeOnlyOutputGuardPassive(writer, onUnsupported,
 			inputGate.blockPassiveInput, func(frame byte) {
 				// Never reenter manager or output-gate locks from their own Write.
 				go m.handleNativePassiveFrame(ref, conn, frame)
@@ -277,17 +270,7 @@ func (m *Manager) OpenTerminal(ref domain.ConnectionRef, cols, rows int) error {
 	conn.outputGuard = guard
 	conn.writer = writer
 	conn.passiveZmodem = passiveEnabled
-	if bashFilter != nil {
-		conn.passiveBashHookFilter = bashFilter
-		conn.passiveBashHookInstalling = true
-	}
 	m.mu.Unlock()
-	if bashFilter != nil {
-		m.emit("ssh:native-zmodem-shell-setup", map[string]any{
-			"ref": ref, "active": true,
-		})
-		go m.installNativePassiveBashHook(ref, conn)
-	}
 	go func() {
 		_ = session.Wait()
 		m.CancelExperimentalNativeTerminalTransfer(ref)
@@ -312,17 +295,7 @@ func (m *Manager) Write(ref domain.ConnectionRef, data string) error {
 	// Serialize manual input with AI takeover. Recheck after taking stdinMu,
 	// so pending manual writes cannot cross the ownership transition.
 	c.stdinMu.Lock()
-	var autoEvent map[string]any
-	var autoError string
-	defer func() {
-		c.stdinMu.Unlock()
-		if autoEvent != nil {
-			m.emit("ssh:native-zmodem-auto-intent", autoEvent)
-		}
-		if autoError != "" {
-			m.emit("ssh:native-zmodem-command-error", map[string]any{"ref": ref, "error": autoError})
-		}
-	}()
+	defer c.stdinMu.Unlock()
 	m.mu.Lock()
 	if current := m.connections[ref.TabID]; current != c || c.ref != ref || c.stdin == nil {
 		m.mu.Unlock()
@@ -332,78 +305,37 @@ func (m *Manager) Write(ref domain.ConnectionRef, data string) error {
 		m.mu.Unlock()
 		return errAITerminalBusy
 	}
-	if c.nativeTerminalTransfer != nil || c.nativeTerminalPoisoned || c.nativeZmodemSelection ||
-		c.passiveBashHookInstalling {
+	if c.nativeTerminalTransfer != nil || c.nativeTerminalPoisoned || c.nativeZmodemSelection {
 		m.mu.Unlock()
 		return errNativeTerminalInputBusy
 	}
+	if len(c.pendingUploadPaths) > 0 && containsByteAny(p, '\r', '\n', 0x03) {
+		c.pendingUploadPaths = nil
+		c.pendingUploadExpiry = time.Time{}
+	}
 	stdin := c.stdin
-	autoSidecar := m.nativeAutoSidecar
 	m.mu.Unlock()
 
-	// Even without a usable native sidecar, never forward a recognized
-	// rz/sz command into an unsupported fallback protocol handler.
-	candidate, ready := c.readiness.nativeZmodemInputState()
-	wire, direction, remotePath := c.nativeAutoInput.prepare(p, ready, candidate)
-	if direction == "upload" || direction == "upload-overwrite" || direction == "download" {
-		if status := m.NativeZmodemExperimentalReadiness(ref, autoSidecar, true); !status.Ready {
-			autoError = status.Message
-			direction = "reject-unavailable"
-		}
-	}
-	// With passive ZMODEM, a compound command (cd d && rz, sudo sz f, a
-	// function) or an rz/sz typed at a prompt OpenShell does not recognize
-	// (zsh "host% ", fish, a custom PS1) is sent unchanged: the passive guard
-	// takes the remote protocol over when it starts, so there is no reason to
-	// erase the line.
-	if c.passiveZmodem && (direction == "reject-compound" ||
-		direction == "reject-unavailable" && autoError == "") {
-		wire = append([]byte(nil), p...)
-		direction = ""
-	}
 	// Mark the terminal busy before writing. The remote process can return a
 	// prompt before stdin.Write completes; recording input afterward can
 	// overwrite that prompt and leave the REPL permanently marked busy.
 	c.readiness.userInput(p)
 
-	n, err := stdin.Write(wire)
+	n, err := stdin.Write(p)
 	if err != nil { return err }
-	if n != len(wire) { return io.ErrShortWrite }
-	// A refused rz/sz line was erased with Ctrl-U at a verified prompt and
-	// never ran: keep the prompt verified, so the next rz is not refused
-	// with zmodemPromptUnverified until some other command is entered.
-	if strings.HasPrefix(direction, "reject-") && c.nativeAutoInput.erasedAtPrompt {
-		c.readiness.restoreClearedNativeZmodemPrompt()
-	}
-
-	if direction == "reject-multi" {
-		autoError = apperror.New("zmodemSingleFileOnly", nil).Error()
-	} else if direction == "reject-multiline" {
-		autoError = apperror.New("zmodemMultilinePasteBlocked", nil).Error()
-	} else if direction == "reject-unsupported" {
-		autoError = apperror.New("zmodemUnsupportedArguments", nil).Error()
-	} else if direction == "reject-compound" {
-		autoError = apperror.New("zmodemCompoundCommand", nil).Error()
-	} else if direction == "reject-unavailable" {
-		// A missing/unstable prompt (or a missing sidecar) is never permission
-		// to start the remote rz/sz program. Ctrl-U already erased its line.
-		if autoError == "" {
-			autoError = apperror.New("zmodemPromptUnverified", nil).Error()
-		}
-	} else if direction != "" {
-		m.mu.Lock()
-		if current := m.connections[ref.TabID]; current == c && c.ref == ref &&
-			c.nativeTerminalTransfer == nil && !c.nativeTerminalPoisoned {
-			// Reserve the PTY synchronously with this recognized intent.
-			// Picker cancellation or transfer admission releases this reservation.
-			c.nativeZmodemSelection = true
-			c.nativeZmodemSelectionID++
-			autoEvent = map[string]any{"ref": ref, "direction": direction, "remotePath": remotePath,
-				"sessionName": c.session.Name, "selectionId": c.nativeZmodemSelectionID}
-		}
-		m.mu.Unlock()
-	}
+	if n != len(p) { return io.ErrShortWrite }
 	return nil
+}
+
+func containsByteAny(data []byte, targets ...byte) bool {
+	for _, b := range data {
+		for _, target := range targets {
+			if b == target {
+				return true
+			}
+		}
+	}
+	return false
 }
 func (m *Manager) Resize(ref domain.ConnectionRef, cols, rows int) error {
 	if cols < 1 || cols > 1000 || rows < 1 || rows > 1000 {

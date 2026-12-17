@@ -41,6 +41,32 @@ func nativeZmodemSkipControl(ctx context.Context) string {
     return file
 }
 
+type nativeZmodemConflictPolicyKey struct{}
+
+func WithNativeZmodemConflictPolicy(ctx context.Context, policy string) context.Context {
+    if policy == "" { return ctx }
+    return context.WithValue(ctx, nativeZmodemConflictPolicyKey{}, policy)
+}
+
+func nativeZmodemConflictPolicy(ctx context.Context) string {
+    if ctx == nil { return "" }
+    policy, _ := ctx.Value(nativeZmodemConflictPolicyKey{}).(string)
+    return policy
+}
+
+type nativeZmodemTempPrefixKey struct{}
+
+func WithNativeZmodemTempPrefix(ctx context.Context, prefix string) context.Context {
+    if prefix == "" { return ctx }
+    return context.WithValue(ctx, nativeZmodemTempPrefixKey{}, prefix)
+}
+
+func nativeZmodemTempPrefix(ctx context.Context) string {
+    if ctx == nil { return "" }
+    prefix, _ := ctx.Value(nativeZmodemTempPrefixKey{}).(string)
+    return prefix
+}
+
 func nativeZmodemFileObserver(ctx context.Context) func(NativeZmodemFileProgress) {
     if ctx == nil { return nil }
     observer, _ := ctx.Value(nativeZmodemFileObserverKey{}).(func(NativeZmodemFileProgress))
@@ -102,7 +128,7 @@ func (w *nativeTerminalProgressLog) processFileLine(line []byte) {
     fields := bytes.Split(bytes.TrimSuffix(line, []byte{'\r'}), []byte{'\t'})
     if len(fields) < 4 || len(fields) > 5 { return }
     kind := string(fields[1])
-    if kind != "start" && kind != "progress" && kind != "completed" && kind != "skipped" && kind != "declined" { return }
+    if kind != "start" && kind != "saved" && kind != "progress" && kind != "completed" && kind != "skipped" && kind != "declined" { return }
     index, err := strconv.Atoi(string(fields[2]))
     if err != nil || index < 0 || index >= 100 { return }
     event := NativeZmodemFileProgress{Kind: kind, Index: index}
@@ -115,6 +141,11 @@ func (w *nativeTerminalProgressLog) processFileLine(line []byte) {
             event.Total = &size
         }
         decoded, decodeErr := hex.DecodeString(string(fields[4]))
+        if decodeErr != nil || len(decoded) == 0 || len(decoded) > 255 || !utf8.Valid(decoded) { return }
+        event.Name = string(decoded)
+    case "saved":
+        if len(fields) != 4 { return }
+        decoded, decodeErr := hex.DecodeString(string(fields[3]))
         if decodeErr != nil || len(decoded) == 0 || len(decoded) > 255 || !utf8.Valid(decoded) { return }
         event.Name = string(decoded)
     case "progress", "completed", "skipped", "declined":

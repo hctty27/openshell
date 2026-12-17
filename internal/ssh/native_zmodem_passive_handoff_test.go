@@ -54,7 +54,7 @@ func TestNativePassiveHandoffPreservesExactFrameOrderAcrossChunks(t *testing.T) 
 	}
 }
 
-func TestNativePassiveUnclaimedCorruptionFailsClosed(t *testing.T) {
+func TestNativePassiveUnclaimedCorruptionPassesThroughSafely(t *testing.T) {
 	var visible bytes.Buffer
 	input := newTerminalInputGate(io.Discard, io.Discard)
 	fallback, started := 0, 0
@@ -64,10 +64,12 @@ func TestNativePassiveUnclaimedCorruptionFailsClosed(t *testing.T) {
 	gate := newTerminalOutputGate(guard)
 	if _, err := gate.Write([]byte("before")); err != nil { t.Fatal(err) }
 	if _, err := gate.Write([]byte("**\x18B0100000000aa50")); err != nil { t.Fatal(err) }
-	if started != 0 || fallback != 1 {
-		t.Fatalf("invalid CRC started passive transfer: started=%d fallback=%d", started, fallback)
+	if started != 0 || fallback != 0 {
+		t.Fatalf("invalid CRC triggered passive transfer or fallback: started=%d fallback=%d", started, fallback)
 	}
-	if visible.String() != "before" { t.Fatalf("damaged frame reached xterm: %q", visible.String()) }
+	if visible.String() != "before**\x18B0100000000aa50" {
+		t.Fatalf("unexpected visible output: %q", visible.String())
+	}
 	if _, err := gate.takeoverCaptured(io.Discard, guard); !errors.Is(err, errNativePassiveNoHeader) {
 		t.Fatalf("invalid CRC had a consumable native handshake: %v", err)
 	}

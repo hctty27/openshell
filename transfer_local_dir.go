@@ -46,6 +46,9 @@ func (a *App) GetTransferDefaultLocalDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if downloads, valid := usableTransferDirectory(filepath.Join(home, "Downloads")); valid {
+		return downloads, nil
+	}
 	if directory, valid := usableTransferDirectory(home); valid {
 		return directory, nil
 	}

@@ -109,3 +109,41 @@ test("terminal settings display multiline paste confirmation only when right-cli
   expect(screen.getByLabelText("多行粘贴前确认")).toBeTruthy();
 });
 
+test("terminal settings expose Xshell-style ZMODEM options without engine selector", () => {
+  const onZmodemDownloadMode = vi.fn();
+  const onZmodemConflictPolicy = vi.fn();
+  const onTerminalDropAction = vi.fn();
+  const onZmodemAutoClose = vi.fn();
+  const props = {
+    logHighlights: false,
+    onLogHighlights: vi.fn(),
+    autoCopySelection: true,
+    onAutoCopySelection: vi.fn(),
+    rightClickPaste: false,
+    onRightClickPaste: vi.fn(),
+    confirmMultilinePaste: true,
+    onConfirmMultilinePaste: vi.fn(),
+    zmodemDownloadMode: "ask" as const,
+    onZmodemDownloadMode,
+    zmodemConflictPolicy: "rename" as const,
+    onZmodemConflictPolicy,
+    terminalDropAction: "zmodem" as const,
+    onTerminalDropAction,
+    zmodemAutoClose: false,
+    onZmodemAutoClose,
+  };
+  render(<TerminalSettingsPanel {...props} />);
+  expect(screen.queryByLabelText("ZMODEM 传输引擎")).toBeNull();
+
+  fireEvent.change(screen.getByLabelText("sz 下载保存位置"), { target: { value: "auto" } });
+  expect(onZmodemDownloadMode).toHaveBeenCalledWith("auto");
+
+  fireEvent.change(screen.getByLabelText("同名文件处理策略"), { target: { value: "skip" } });
+  expect(onZmodemConflictPolicy).toHaveBeenCalledWith("skip");
+
+  fireEvent.change(screen.getByLabelText("拖拽文件到终端时的行为"), { target: { value: "sftp" } });
+  expect(onTerminalDropAction).toHaveBeenCalledWith("sftp");
+
+  fireEvent.click(screen.getByLabelText("传输完成后自动关闭悬浮进度框"));
+  expect(onZmodemAutoClose).toHaveBeenCalledWith(true);
+});
