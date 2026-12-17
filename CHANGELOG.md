@@ -2,6 +2,10 @@
 
 ## 未发布
 
+## 1.0.50 — 2026-12-17
+
+- feat(ai): improve streaming stability, terminal readiness, approval UX and safe Markdown rendering (#343)
+
 ## 1.0.49 — 2026-12-17
 
 - 重构 ZMODEM (`rz` / `sz`) 传输体验：采用纯协议流触发与协议级终端恢复，无需远端 Bash hook，兼容 `tmux` 与 JumpServer 目标主机，异常锁定时支持一键重置终端。
