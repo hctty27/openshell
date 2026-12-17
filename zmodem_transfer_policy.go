@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"runtime"
 )
 
@@ -10,10 +9,10 @@ const (
 	zmodemModeLegacy = "legacy"
 )
 
-// Windows 固定使用 Rust 原生引擎；其他平台保持各自支持的兼容实现。
+// Windows 固定使用 Rust 原生引擎；其他平台在提供 sidecar 时同样启用。
 // 旧版本保存的 zmodemTransferMode 仅作为历史数据，不再影响运行策略。
 func resolveZmodemTransferMode(_ string) string {
-	if runtime.GOOS == "windows" || os.Getenv("OPENSHELL_NATIVE_ZMODEM_SIDECAR") != "" {
+	if runtime.GOOS == "windows" || nativeZmodemDesktopSidecarPath() != "" {
 		return zmodemModeNative
 	}
 	return zmodemModeLegacy

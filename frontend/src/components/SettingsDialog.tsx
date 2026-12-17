@@ -69,6 +69,14 @@ interface Props {
   disconnectBehavior?: import("../types").DisconnectBehavior;
   localShell?: import("../types").LocalShell;
   preserveTerminalHistory?: boolean;
+  zmodemDownloadMode?: import("../types").ZmodemDownloadMode;
+  onZmodemDownloadMode?(mode: import("../types").ZmodemDownloadMode): void;
+  zmodemConflictPolicy?: import("../types").ZmodemConflictPolicy;
+  onZmodemConflictPolicy?(policy: import("../types").ZmodemConflictPolicy): void;
+  zmodemAutoClose?: boolean;
+  onZmodemAutoClose?(enabled: boolean): void;
+  terminalDropAction?: import("../types").TerminalDropAction;
+  onTerminalDropAction?(action: import("../types").TerminalDropAction): void;
   onLogHighlights(enabled: boolean): void;
   onConfirmMultilinePaste(enabled: boolean): void;
   onClose(): void;
@@ -578,6 +586,15 @@ export default function SettingsDialog(p: Props) {
               onRightClickPaste={(value) => { p.onRightClickPaste(value); persistPreference("rightClickPaste", String(value)); }}
               confirmMultilinePaste={p.confirmMultilinePaste}
               onConfirmMultilinePaste={(value) => { p.onConfirmMultilinePaste(value); persistPreference("confirmMultilinePaste", String(value)); }}
+              zmodemDownloadMode={p.zmodemDownloadMode}
+              onZmodemDownloadMode={(value) => { p.onZmodemDownloadMode?.(value); persistPreference("zmodemDownloadMode", value); }}
+              zmodemConflictPolicy={p.zmodemConflictPolicy}
+              onZmodemConflictPolicy={(value) => { p.onZmodemConflictPolicy?.(value); persistPreference("zmodemConflictPolicy", value); }}
+              zmodemAutoClose={p.zmodemAutoClose}
+              onZmodemAutoClose={(value) => { p.onZmodemAutoClose?.(value); persistPreference("zmodemAutoClose", String(value)); }}
+              terminalDropAction={p.terminalDropAction}
+              onTerminalDropAction={(value) => { p.onTerminalDropAction?.(value); persistPreference("terminalDropAction", value); }}
+              onPreferenceError={(err) => { setError(err); p.onPreferenceError?.(err); }}
             />
           )}
           {p.kind === "session" && !!error && (

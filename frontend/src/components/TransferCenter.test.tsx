@@ -16,6 +16,7 @@ vi.mock("../bridge", () => ({
     SFTPCancel: vi.fn(async () => {}),
     SFTPTransfer: vi.fn(async () => {}),
     CancelNativeZmodemInteractiveTransfer: vi.fn(async () => {}),
+    OpenLocalPath: vi.fn(async () => {}),
   },
   listen: (name: string, callback: (value: any) => void) => {
     events.callbacks.set(name, callback);
@@ -322,4 +323,43 @@ test("a declined native upload stays listed after finished rows are swept", () =
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("multi-file native ZMODEM batch tracks all files and opens saved folder on click", async () => {
+  render(<TransferCenter tabs={tabs} onNotice={vi.fn()} />);
+  emit("ssh:native-zmodem-batch", {
+    ref: refA,
+    id: "multi-1",
+    sequence: 950,
+    direction: "download",
+    active: true,
+    localDir: "C:\\Downloads",
+    files: [],
+  });
+  emit("ssh:native-zmodem-file", {
+    ref: refA, batchId: "multi-1", kind: "start", index: 0, name: "a.txt", total: 100, processed: 0,
+  });
+  emit("ssh:native-zmodem-file", {
+    ref: refA, batchId: "multi-1", kind: "saved", index: 0, name: "a(1).txt", total: 100, processed: 100,
+    savedPath: "C:\\Downloads\\a(1).txt",
+  });
+  emit("ssh:native-zmodem-file", {
+    ref: refA, batchId: "multi-1", kind: "completed", index: 0, name: "a(1).txt", total: 100, processed: 100,
+  });
+  emit("ssh:native-zmodem-file", {
+    ref: refA, batchId: "multi-1", kind: "skipped", index: 1, name: "dup.txt", total: 50,
+  });
+  emit("ssh:native-zmodem-batch", {
+    ref: refA, id: "multi-1", sequence: 950, direction: "download", active: false,
+    localDir: "C:\\Downloads", lastSavedPath: "C:\\Downloads\\a(1).txt",
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "传输任务" }));
+  expect(screen.getByText("ZMODEM · 2 个文件")).toBeTruthy();
+  expect(screen.getByText("a(1).txt")).toBeTruthy();
+  expect(screen.getByText("dup.txt")).toBeTruthy();
+  expect(screen.getByText("已跳过")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "打开文件夹" }));
+  await waitFor(() => expect(api.OpenLocalPath).toHaveBeenCalledWith("C:\\Downloads\\a(1).txt"));
 });

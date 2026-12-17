@@ -82,40 +82,60 @@ func TestNativeZmodemPassiveSidecarFailureRecoversWithoutPublishingPartial(t *te
 	if _,err:=input.Write([]byte("pwd\r"));err!=nil{t.Fatal(err)}
 }
 
-// A picker cancellation may only recover the exact current connection and
-// selection generation. Late callbacks must not affect a subsequent picker.
+// A picker cancellation always recovers the current generation via protocol CAN
+// without needing a Bash hook token, while rejecting stale generations.
 func TestNativeZmodemPassiveCancelPickerManagerGeneration(t *testing.T) {
-	m,ref,remote,intents:=nativeAutoTestManager(t,true,true)
-	conn:=m.connections[ref.TabID]
-	conn.passiveBashHookToken=testNativePassiveSessionToken
+	m, ref, remote, intents := nativeAutoTestManager(t, true, true)
+	conn := m.connections[ref.TabID]
 	var visible bytes.Buffer
-	guard:=newNativeOnlyOutputGuardPassive(&visible,nil,conn.inputGate.blockPassiveInput,func(frame byte){go m.handleNativePassiveFrame(ref,conn,frame)})
-	conn.outputGuard=guard
-	conn.outputGate=newTerminalOutputGate(guard)
-	marker:=[]byte("\x1b]777;OpenShellNativeZmodem;"+testNativePassiveSessionToken+";128\x07shell$ ")
-	if _,err:=conn.outputGate.Write(append(nativeZmodemHeaderFixture(1),marker...));err!=nil{t.Fatal(err)}
+	guard := newNativeOnlyOutputGuardPassive(&visible, nil, conn.inputGate.blockPassiveInput, func(frame byte) { go m.handleNativePassiveFrame(ref, conn, frame) })
+	conn.outputGuard = guard
+	conn.outputGate = newTerminalOutputGate(guard)
+	if _, err := conn.outputGate.Write(nativeZmodemHeaderFixture(1)); err != nil {
+		t.Fatal(err)
+	}
 	var id uint64
-	select{
-	case event:=<-intents:
-		id=event["selectionId"].(uint64)
-	case <-time.After(2*time.Second):t.Fatal("picker missing")
+	select {
+	case event := <-intents:
+		id = event["selectionId"].(uint64)
+	case <-time.After(2 * time.Second):
+		t.Fatal("picker missing")
 	}
-	stale:=ref
+	stale := ref
 	stale.Generation++
-	if m.ReleaseNativeZmodemSelection(stale,id)||m.ReleaseNativeZmodemSelection(ref,id+1){t.Fatal("stale cancellation accepted")}
-	if _,err:=conn.inputGate.Write([]byte("pwd\r"));!errors.Is(err,errNativeTerminalInputBusy){t.Fatalf("stale cancellation unlocked input: %v",err)}
-	if !m.ReleaseNativeZmodemSelection(ref,id){t.Fatal("current picker not released")}
-	m.mu.Lock()
-	unsafe:=conn.nativeTerminalPoisoned||conn.nativeTerminalTransfer!=nil||conn.nativeZmodemSelection
-	m.mu.Unlock()
-	if unsafe||remote.Len()!=0{t.Fatalf("verified picker remained unsafe or wrote cancel after exit: %v %q",unsafe,remote.String())}
-	if _,err:=conn.inputGate.Write([]byte("pwd\r"));err!=nil{t.Fatal(err)}
-	if _,err:=conn.outputGate.Write(nativeZmodemHeaderFixture(1));err!=nil{t.Fatal(err)}
-	select{
-	case event:=<-intents:
-		if event["selectionId"].(uint64)<=id{t.Fatalf("new picker has stale id: %v",event)}
-	case <-time.After(2*time.Second):t.Fatal("second picker missing")
+	if m.ReleaseNativeZmodemSelection(stale, id) || m.ReleaseNativeZmodemSelection(ref, id+1) {
+		t.Fatal("stale cancellation accepted")
 	}
-	if m.ReleaseNativeZmodemSelection(ref,id){t.Fatal("old cancellation affected second picker")}
-	if _,err:=conn.inputGate.Write([]byte("pwd\r"));!errors.Is(err,errNativeTerminalInputBusy){t.Fatalf("second picker input escaped: %v",err)}
+	if _, err := conn.inputGate.Write([]byte("pwd\r")); !errors.Is(err, errNativeTerminalInputBusy) {
+		t.Fatalf("stale cancellation unlocked input: %v", err)
+	}
+	if !m.ReleaseNativeZmodemSelection(ref, id) {
+		t.Fatal("current picker not released")
+	}
+	m.mu.Lock()
+	unsafe := conn.nativeTerminalPoisoned || conn.nativeTerminalTransfer != nil || conn.nativeZmodemSelection
+	m.mu.Unlock()
+	if unsafe || !bytes.Contains(remote.Bytes(), zmodemCancelSequence) {
+		t.Fatalf("picker cancel did not recover via protocol CAN: unsafe=%v remote=%x", unsafe, remote.Bytes())
+	}
+	if _, err := conn.inputGate.Write([]byte("pwd\r")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.outputGate.Write(nativeZmodemHeaderFixture(1)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-intents:
+		if event["selectionId"].(uint64) <= id {
+			t.Fatalf("new picker has stale id: %v", event)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("second picker missing")
+	}
+	if m.ReleaseNativeZmodemSelection(ref, id) {
+		t.Fatal("old cancellation affected second picker")
+	}
+	if _, err := conn.inputGate.Write([]byte("pwd\r")); !errors.Is(err, errNativeTerminalInputBusy) {
+		t.Fatalf("second picker input escaped: %v", err)
+	}
 }

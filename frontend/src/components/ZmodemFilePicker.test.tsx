@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { initializeI18n } from "../i18n";
 import { api } from "../bridge";
@@ -8,31 +8,23 @@ import ZmodemFilePicker from "./ZmodemFilePicker";
 const events = vi.hoisted(() => ({ callbacks: new Map<string, (payload: any) => void>() }));
 vi.mock("../bridge", () => ({
   api: {
-    ZmodemLocalPlaces: vi.fn(async () => ({ home: "/home/user", roots: ["/"] })),
-    GetTransferLocalDir: vi.fn(async () => "/home/user"),
-    SaveTransferLocalDir: vi.fn(async () => {}),
-    SFTPList: vi.fn(async () => [
-      { name: "folder", path: "/home/user/folder", isDir: true, isSymlink: false, size: 0, modified: 0, mode: "0755" },
-      { name: "hello.txt", path: "/home/user/hello.txt", isDir: false, isSymlink: false, size: 512, modified: 0, mode: "0644" },
-    ]),
-    StartNativeZmodemInteractiveTransfer: vi.fn(async () => {}),
-    StartNativeZmodemPassiveTransfer: vi.fn(async () => {}),
-    CancelNativeZmodemSelection: vi.fn(async () => {}),
-    CheckNativeZmodemRemote: vi.fn(async () => {}),
+    NativeZmodemChooseUploadFiles: vi.fn(async () => ["C:\\Users\\test\\a.txt", "C:\\Users\\test\\b.txt"]),
+    NativeZmodemChooseDownloadDir: vi.fn(async () => "C:\\Users\\test\\Downloads"),
+    GetTransferDefaultLocalDir: vi.fn(async () => "C:\\Users\\test\\Downloads"),
     CheckNativeZmodemLocalDirectory: vi.fn(async () => {}),
+    StartZmodemTransfer: vi.fn(async () => {}),
+    CancelNativeZmodemSelection: vi.fn(async () => {}),
   },
   listen: (name: string, callback: (payload: any) => void) => {
     events.callbacks.set(name, callback);
     return () => events.callbacks.delete(name);
   },
-  errorText: (error: unknown) => String(error),
+  errorText: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 }));
 
 const ref: Ref = { tabId: "tab-1", sessionId: "session-1", generation: 1 };
 const emit = (name: string, payload: unknown) =>
   act(() => { events.callbacks.get(name)?.(payload); });
-const intent = (direction: "upload" | "upload-overwrite" | "download" = "upload", remotePath = "") =>
-  emit("ssh:native-zmodem-auto-intent", { ref, direction, remotePath, selectionId: 1 });
 
 beforeEach(async () => {
   events.callbacks.clear();
@@ -41,214 +33,191 @@ beforeEach(async () => {
 });
 afterEach(cleanup);
 
-test("native rz uploads exactly one selected file and closes before transfer resolves", async () => {
-  let finish!: () => void;
-  vi.mocked(api.StartNativeZmodemInteractiveTransfer).mockImplementationOnce(
-    () => new Promise<void>(resolve => { finish = resolve; }),
+test("renders no DOM modal dialog and starts multi-file upload via native OS file picker", async () => {
+  const onClosed = vi.fn();
+  const { container } = render(
+    <ZmodemFilePicker activeRef={ref} downloadMode="ask" onNotice={vi.fn()} onClosed={onClosed} />,
   );
-  render(<ZmodemFilePicker activeRef={ref} onNotice={vi.fn()} />);
-  intent();
-  fireEvent.click(await screen.findByText("hello.txt"));
-  fireEvent.click(screen.getByRole("button", { name: "上传选中的文件" }));
-  await waitFor(() => expect(api.StartNativeZmodemInteractiveTransfer)
-    .toHaveBeenCalledWith(ref, "upload", "/home/user/hello.txt", ""));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await act(async () => { finish(); });
-});
+  expect(container.firstChild).toBeNull();
 
-test("native sz downloads exactly one file into remembered directory", async () => {
-  render(<ZmodemFilePicker activeRef={ref} onNotice={vi.fn()} />);
-  intent("download", "/var/log/a.log");
-  expect(await screen.findByText("hello.txt")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "保存到此处" }));
-  await waitFor(() => expect(api.StartNativeZmodemInteractiveTransfer)
-    .toHaveBeenCalledWith(ref, "download", "/home/user", "/var/log/a.log"));
-});
-
-test("an unwritable download folder is reported in the picker before any transfer starts", async () => {
-  vi.mocked(api.CheckNativeZmodemLocalDirectory).mockRejectedValueOnce("folder not writable");
-  render(<ZmodemFilePicker activeRef={ref} onNotice={vi.fn()} />);
-  intent("download", "/var/log/a.log");
-  expect(await screen.findByText("hello.txt")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "保存到此处" }));
-  expect(await screen.findByText("folder not writable")).toBeTruthy();
-  expect(api.CheckNativeZmodemLocalDirectory).toHaveBeenCalledWith("/home/user");
-  expect(api.StartNativeZmodemInteractiveTransfer).not.toHaveBeenCalled();
-  expect(api.CancelNativeZmodemSelection).not.toHaveBeenCalled();
-  expect(screen.getByRole("dialog")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "保存到此处" }));
-  await waitFor(() => expect(api.StartNativeZmodemInteractiveTransfer)
-    .toHaveBeenCalledWith(ref, "download", "/home/user", "/var/log/a.log"));
-});
-
-test("a failed remote check reports the reason and never opens the picker", async () => {
-  const onNotice = vi.fn();
-  const failure = new Error("zmodemRemoteNotFound");
-  vi.mocked(api.CheckNativeZmodemRemote).mockRejectedValueOnce(failure);
-  render(<ZmodemFilePicker activeRef={ref} onNotice={onNotice} />);
-  intent("download", "missing.bin");
-  await waitFor(() => expect(onNotice).toHaveBeenCalledWith(failure));
-  expect(api.CheckNativeZmodemRemote).toHaveBeenCalledWith(ref, 1, "download", "missing.bin");
-  expect(api.CancelNativeZmodemSelection).toHaveBeenCalledWith(ref, 1);
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(api.ZmodemLocalPlaces).not.toHaveBeenCalled();
-});
-
-test("native picker cancellation never starts a transfer", async () => {
-  render(<ZmodemFilePicker activeRef={ref} onNotice={vi.fn()} />);
-  intent();
-  expect(await screen.findByText("hello.txt")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "取消" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(api.StartNativeZmodemInteractiveTransfer).not.toHaveBeenCalled();
-  await waitFor(() => expect(api.CancelNativeZmodemSelection).toHaveBeenCalledWith(ref, 1));
-});
-
-test("native single-file picker rejects a multi-line remote path", async () => {
-  render(<ZmodemFilePicker activeRef={ref} onNotice={vi.fn()} />);
-  intent("download", "/tmp/one.bin\n/tmp/two.bin");
-  expect(await screen.findByText("hello.txt")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "保存到此处" }));
-  expect((await screen.findByRole("alert")).textContent).toContain("ZMODEM 每次只能下载一个远程文件");
-  expect(api.StartNativeZmodemInteractiveTransfer).not.toHaveBeenCalled();
-});
-
-test("native picker belongs to the originating SSH tab", () => {
-  render(<ZmodemFilePicker activeRef={ref} onNotice={vi.fn()} />);
   emit("ssh:native-zmodem-auto-intent", {
-    ref: { tabId: "tab-2", sessionId: "session-2", generation: 1 }, direction: "upload",
+    ref,
+    selectionId: 1,
+    direction: "upload",
+    sessionName: "Prod",
+    passive: true,
   });
-  expect(screen.queryByRole("dialog")).toBeNull();
+
+  await waitFor(() => expect(api.NativeZmodemChooseUploadFiles).toHaveBeenCalledWith("session-1", "Prod"));
+  await waitFor(() => expect(api.StartZmodemTransfer).toHaveBeenCalledWith(
+    ref,
+    1,
+    "upload",
+    ["C:\\Users\\test\\a.txt", "C:\\Users\\test\\b.txt"],
+  ));
+  expect(onClosed).toHaveBeenCalledWith(ref);
 });
 
-test("native picker opens the remembered directory and saves navigation", async () => {
-  vi.mocked(api.GetTransferLocalDir).mockResolvedValueOnce("/home/user/folder");
-  render(<ZmodemFilePicker activeRef={ref} onNotice={vi.fn()} />);
-  intent("download", "/var/log/a.log");
-  await waitFor(() => expect(api.SFTPList).toHaveBeenCalledWith(ref, "local", "/home/user/folder"));
-  expect(api.SaveTransferLocalDir).not.toHaveBeenCalled();
+test("cancelling native file picker releases selection without starting transfer", async () => {
+  vi.mocked(api.NativeZmodemChooseUploadFiles).mockResolvedValueOnce([]);
+  render(<ZmodemFilePicker activeRef={ref} downloadMode="ask" onNotice={vi.fn()} />);
+
+  emit("ssh:native-zmodem-auto-intent", {
+    ref,
+    selectionId: 2,
+    direction: "upload",
+    sessionName: "Prod",
+    passive: true,
+  });
+
+  await waitFor(() => expect(api.CancelNativeZmodemSelection).toHaveBeenCalledWith(ref, 2));
+  expect(api.StartZmodemTransfer).not.toHaveBeenCalled();
 });
 
-test("native picker surfaces unsupported and unavailable errors", () => {
+test("download ask mode prompts native OS folder picker and starts directory receive", async () => {
+  render(<ZmodemFilePicker activeRef={ref} downloadMode="ask" onNotice={vi.fn()} />);
+
+  emit("ssh:native-zmodem-auto-intent", {
+    ref,
+    selectionId: 3,
+    direction: "download",
+    sessionName: "Prod",
+    passive: true,
+  });
+
+  await waitFor(() => expect(api.NativeZmodemChooseDownloadDir).toHaveBeenCalledWith("session-1", "Prod"));
+  await waitFor(() => expect(api.StartZmodemTransfer).toHaveBeenCalledWith(
+    ref,
+    3,
+    "download",
+    ["C:\\Users\\test\\Downloads"],
+  ));
+});
+
+test("cancelling native folder picker releases download selection", async () => {
+  vi.mocked(api.NativeZmodemChooseDownloadDir).mockResolvedValueOnce("");
+  render(<ZmodemFilePicker activeRef={ref} downloadMode="ask" onNotice={vi.fn()} />);
+
+  emit("ssh:native-zmodem-auto-intent", {
+    ref,
+    selectionId: 4,
+    direction: "download",
+    sessionName: "Prod",
+    passive: true,
+  });
+
+  await waitFor(() => expect(api.CancelNativeZmodemSelection).toHaveBeenCalledWith(ref, 4));
+  expect(api.StartZmodemTransfer).not.toHaveBeenCalled();
+});
+
+test("download auto mode uses writable default directory without opening native dialog", async () => {
+  render(<ZmodemFilePicker activeRef={ref} downloadMode="auto" onNotice={vi.fn()} />);
+
+  emit("ssh:native-zmodem-auto-intent", {
+    ref,
+    selectionId: 5,
+    direction: "download",
+    sessionName: "Prod",
+    passive: true,
+  });
+
+  await waitFor(() => expect(api.StartZmodemTransfer).toHaveBeenCalledWith(
+    ref,
+    5,
+    "download",
+    ["C:\\Users\\test\\Downloads"],
+  ));
+  expect(api.CheckNativeZmodemLocalDirectory).toHaveBeenCalledWith("C:\\Users\\test\\Downloads");
+  expect(api.NativeZmodemChooseDownloadDir).not.toHaveBeenCalled();
+});
+
+test("download auto mode falls back to native folder picker if default folder is unwritable", async () => {
+  vi.mocked(api.CheckNativeZmodemLocalDirectory).mockRejectedValueOnce(new Error("read-only"));
+  vi.mocked(api.NativeZmodemChooseDownloadDir).mockResolvedValueOnce("D:\\Fallback");
+  render(<ZmodemFilePicker activeRef={ref} downloadMode="auto" onNotice={vi.fn()} />);
+
+  emit("ssh:native-zmodem-auto-intent", {
+    ref,
+    selectionId: 6,
+    direction: "download",
+    sessionName: "Prod",
+    passive: true,
+  });
+
+  await waitFor(() => expect(api.NativeZmodemChooseDownloadDir).toHaveBeenCalledWith("session-1", "Prod"));
+  await waitFor(() => expect(api.StartZmodemTransfer).toHaveBeenCalledWith(
+    ref,
+    6,
+    "download",
+    ["D:\\Fallback"],
+  ));
+});
+
+test("queuedPaths upload starts immediately without opening native OS file dialog", async () => {
+  render(<ZmodemFilePicker activeRef={ref} downloadMode="ask" onNotice={vi.fn()} />);
+
+  emit("ssh:native-zmodem-auto-intent", {
+    ref,
+    selectionId: 7,
+    direction: "upload",
+    sessionName: "Prod",
+    queuedPaths: ["D:\\drop\\1.bin", "D:\\drop\\2.bin"],
+    passive: true,
+  });
+
+  await waitFor(() => expect(api.StartZmodemTransfer).toHaveBeenCalledWith(
+    ref,
+    7,
+    "upload",
+    ["D:\\drop\\1.bin", "D:\\drop\\2.bin"],
+  ));
+  expect(api.NativeZmodemChooseUploadFiles).not.toHaveBeenCalled();
+});
+
+test("serializes concurrent dialogs and drops cancelled queued items before prompt", async () => {
+  let resolveFirst!: (paths: string[]) => void;
+  vi.mocked(api.NativeZmodemChooseUploadFiles).mockImplementationOnce(
+    () => new Promise<string[]>(resolve => { resolveFirst = resolve; }),
+  );
+  const ref2: Ref = { tabId: "tab-2", sessionId: "session-2", generation: 1 };
+  const ref3: Ref = { tabId: "tab-3", sessionId: "session-3", generation: 1 };
+
+  render(<ZmodemFilePicker activeRef={ref} downloadMode="ask" onNotice={vi.fn()} />);
+
+  emit("ssh:native-zmodem-auto-intent", { ref, selectionId: 10, direction: "upload", sessionName: "One" });
+  emit("ssh:native-zmodem-auto-intent", { ref: ref2, selectionId: 11, direction: "download", sessionName: "Two" });
+  emit("ssh:native-zmodem-auto-intent", { ref: ref3, selectionId: 12, direction: "download", sessionName: "Three" });
+
+  await waitFor(() => expect(api.NativeZmodemChooseUploadFiles).toHaveBeenCalledTimes(1));
+  expect(api.NativeZmodemChooseDownloadDir).not.toHaveBeenCalled();
+
+  // Cancel item 11 while item 10 dialog is open.
+  emit("ssh:native-zmodem-selection", { ref: ref2, selectionId: 11, active: false });
+
+  await act(async () => {
+    resolveFirst(["C:\\one.txt"]);
+  });
+
+  await waitFor(() => expect(api.NativeZmodemChooseDownloadDir).toHaveBeenCalledTimes(1));
+  expect(api.NativeZmodemChooseDownloadDir).toHaveBeenCalledWith("session-3", "Three");
+});
+
+test("releases selection on StartZmodemTransfer error while suppressing clean context cancellation", async () => {
   const onNotice = vi.fn();
-  render(<ZmodemFilePicker activeRef={ref} onNotice={onNotice} />);
-  emit("ssh:native-zmodem-command-error", { ref, error: "rz -a 不支持" });
-  emit("ssh:native-zmodem-unsupported", { ref, error: "未接管协议，需重连" });
+  vi.mocked(api.StartZmodemTransfer).mockRejectedValueOnce(new Error("SSH terminal busy"));
+  render(<ZmodemFilePicker activeRef={ref} downloadMode="ask" onNotice={onNotice} />);
+
+  emit("ssh:native-zmodem-auto-intent", { ref, selectionId: 20, direction: "upload", sessionName: "Prod" });
+  await waitFor(() => expect(api.CancelNativeZmodemSelection).toHaveBeenCalledWith(ref, 20));
+  expect(onNotice).toHaveBeenCalledTimes(1);
+
+  onNotice.mockClear();
+  vi.mocked(api.StartZmodemTransfer).mockRejectedValueOnce(new Error("context canceled"));
+  emit("ssh:native-zmodem-auto-intent", { ref, selectionId: 21, direction: "upload", sessionName: "Prod" });
+  await waitFor(() => expect(api.CancelNativeZmodemSelection).toHaveBeenCalledWith(ref, 21));
+  expect(onNotice).not.toHaveBeenCalled();
+
+  emit("ssh:native-zmodem-command-error", { ref, error: "busy" });
+  emit("ssh:native-zmodem-unsupported", { ref, error: "overflow" });
   expect(onNotice).toHaveBeenCalledTimes(2);
-});
-
-test("rz -y requires explicit confirmation before native overwrite upload", async () => {
-  render(<ZmodemFilePicker activeRef={ref} onNotice={vi.fn()} />);
-  intent("upload-overwrite");
-  fireEvent.click(await screen.findByText("hello.txt"));
-  expect(screen.getByRole("alert").textContent).toContain("取消或传输失败时");
-  const send = screen.getByRole("button", { name: "确认覆盖上传" });
-  expect((send as HTMLButtonElement).disabled).toBe(true);
-  expect(api.StartNativeZmodemInteractiveTransfer).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("checkbox", {
-    name: "我确认允许覆盖服务器上的同名文件",
-  }));
-  expect((send as HTMLButtonElement).disabled).toBe(false);
-  fireEvent.click(send);
-  await waitFor(() => expect(api.StartNativeZmodemInteractiveTransfer)
-    .toHaveBeenCalledWith(ref, "upload-overwrite", "/home/user/hello.txt", ""));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-});
-
-test("rz -y confirmation resets when a file is deselected or a new picker opens", async () => {
-  render(<ZmodemFilePicker activeRef={ref} onNotice={vi.fn()} />);
-  intent("upload-overwrite");
-  const item = await screen.findByText("hello.txt");
-  fireEvent.click(item);
-  fireEvent.click(screen.getByRole("checkbox", {
-    name: "我确认允许覆盖服务器上的同名文件",
-  }));
-  fireEvent.click(item);
-  fireEvent.click(item);
-  const send = screen.getByRole("button", { name: "确认覆盖上传" });
-  expect((send as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "取消" }));
-  intent("upload-overwrite");
-  fireEvent.click(await screen.findByText("hello.txt"));
-  expect((screen.getByRole("button", { name: "确认覆盖上传" }) as HTMLButtonElement).disabled).toBe(true);
-  expect(api.StartNativeZmodemInteractiveTransfer).not.toHaveBeenCalled();
-});
-
-test("ordinary rz does not require overwrite confirmation", async () => {
-  render(<ZmodemFilePicker activeRef={ref} onNotice={vi.fn()} />);
-  intent("upload");
-  fireEvent.click(await screen.findByText("hello.txt"));
-  expect(screen.queryByRole("checkbox", {
-    name: "我确认允许覆盖服务器上的同名文件",
-  })).toBeNull();
-  const send = screen.getByRole("button", { name: "上传选中的文件" });
-  expect((send as HTMLButtonElement).disabled).toBe(false);
-  fireEvent.click(send);
-  await waitFor(() => expect(api.StartNativeZmodemInteractiveTransfer)
-    .toHaveBeenCalledWith(ref, "upload", "/home/user/hello.txt", ""));
-});
-
-
-test("rejected native transfer start releases the picker reservation", async () => {
-  const onNotice = vi.fn();
-  vi.mocked(api.StartNativeZmodemInteractiveTransfer).mockRejectedValueOnce(
-    new Error("SSH terminal busy"),
-  );
-  render(<ZmodemFilePicker activeRef={ref} onNotice={onNotice} />);
-  intent();
-  fireEvent.click(await screen.findByText("hello.txt"));
-  fireEvent.click(screen.getByRole("button", { name: "上传选中的文件" }));
-  await waitFor(() => expect(api.CancelNativeZmodemSelection).toHaveBeenCalledWith(ref, 1));
-  expect(onNotice).toHaveBeenCalled();
-});
-
-
-test("passive remote sz sends captured handshake to sidecar without requiring filename", async () => {
-  render(<ZmodemFilePicker activeRef={ref} onNotice={vi.fn()} />);
-  emit("ssh:native-zmodem-auto-intent", {
-    ref, direction: "download", remotePath: "", selectionId: 41, passive: true,
-  });
-  expect(await screen.findByText("hello.txt")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "保存到此处" }));
-  await waitFor(() => expect(api.StartNativeZmodemPassiveTransfer)
-    .toHaveBeenCalledWith(ref, 41, "download", "/home/user"));
-  expect(api.StartNativeZmodemInteractiveTransfer).not.toHaveBeenCalled();
-});
-
-test("passive remote rz uploads one selected file without re-running shell rz", async () => {
-  render(<ZmodemFilePicker activeRef={ref} onNotice={vi.fn()} />);
-  emit("ssh:native-zmodem-auto-intent", {
-    ref, direction: "upload", remotePath: "", selectionId: 42, passive: true,
-  });
-  fireEvent.click(await screen.findByText("hello.txt"));
-  const send = screen.getByRole("button", { name: "确认覆盖上传" });
-  expect((send as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(screen.getByRole("checkbox", { name: "我确认允许覆盖服务器上的同名文件" }));
-  fireEvent.click(send);
-  await waitFor(() => expect(api.StartNativeZmodemPassiveTransfer)
-    .toHaveBeenCalledWith(ref, 42, "upload", "/home/user/hello.txt"));
-  expect(api.StartNativeZmodemInteractiveTransfer).not.toHaveBeenCalled();
-});
-
-test("cancel passive picker leaves terminal quarantined through backend cancellation", async () => {
-  render(<ZmodemFilePicker activeRef={ref} onNotice={vi.fn()} />);
-  emit("ssh:native-zmodem-auto-intent", {
-    ref, direction: "upload", selectionId: 43, passive: true,
-  });
-  await screen.findByText("hello.txt");
-  fireEvent.click(screen.getByRole("button", { name: "取消" }));
-  await waitFor(() => expect(api.CancelNativeZmodemSelection).toHaveBeenCalledWith(ref, 43));
-  expect(api.StartNativeZmodemPassiveTransfer).not.toHaveBeenCalled();
-});
-
-test("unsolicited buffer overrun closes its matching passive picker", async () => {
-  const onNotice = vi.fn();
-  render(<ZmodemFilePicker activeRef={ref} onNotice={onNotice} />);
-  emit("ssh:native-zmodem-auto-intent", {
-    ref, direction: "download", selectionId: 44, passive: true,
-  });
-  await screen.findByText("hello.txt");
-  emit("ssh:native-zmodem-unsupported", { ref, error: "ZMODEM prebuffer overflow" });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(onNotice).toHaveBeenCalledWith("ZMODEM prebuffer overflow");
 });

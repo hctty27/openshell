@@ -212,5 +212,21 @@
   "jumpReusePasswordDescription": "只有在所有跳板机密码相同并且你信任它们时才开启。否则跳板机使用 SSH Agent 认证，目标机的密码不会发送给跳板机。",
   "aiInsecureBaseUrl": "这个地址使用未加密的 HTTP。API Key、提问内容以及发给 AI 的终端输出都可能在网络上被看到。除非服务运行在本机，否则请使用 https://。",
   "advancedOptions": "高级选项",
-  "aiTestConnectionSucceeded": "已连通 {{model}}，耗时 {{ms}} ms"
+  "aiTestConnectionSucceeded": "已连通 {{model}}，耗时 {{ms}} ms",
+  "zmodemSection": "ZMODEM 文件传输 (rz / sz)",
+  "zmodemDownloadMode": "sz 下载保存位置",
+  "zmodemDownloadModeDescription": "选择每次弹出系统原生文件夹选择框（按会话记住上次目录），或直接自动保存到默认目录。",
+  "zmodemDownloadAsk": "每次弹窗询问（记住上次目录）",
+  "zmodemDownloadAuto": "自动保存到默认目录",
+  "zmodemConflictPolicy": "同名文件处理策略",
+  "zmodemConflictPolicyDescription": "通过 sz 接收文件遇到本地已存在同名文件时的处理方式。",
+  "zmodemConflictRename": "自动重命名（如 file(1).txt）",
+  "zmodemConflictOverwrite": "覆盖现有文件",
+  "zmodemConflictSkip": "跳过现有文件",
+  "terminalDropAction": "拖拽文件到终端时的行为",
+  "terminalDropActionDescription": "选择将本地文件直接拖入 SSH 终端时，使用 ZMODEM (rz) 传到当前目录或使用 SFTP 上传。",
+  "terminalDropZmodem": "使用 ZMODEM (rz) 传至当前目录",
+  "terminalDropSftp": "使用 SFTP 上传",
+  "zmodemAutoClose": "传输完成后自动关闭悬浮进度框",
+  "zmodemAutoCloseDescription": "ZMODEM 传输成功完成且无错误后，自动关闭终端右下角的进度卡片。"
 }

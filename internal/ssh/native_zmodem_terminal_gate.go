@@ -348,6 +348,85 @@ func (g *terminalOutputGate) restoreWithReplay(lease uint64, trailing func() []b
 	return nil
 }
 
+// switchNative atomically replaces the active native consumer while keeping
+// the same output lease, ensuring SSH stdout never leaks to xterm during a
+// transition (e.g. from Rust sidecar pipe to completion/cancel tail drainer).
+func (g *terminalOutputGate) switchNative(lease uint64, next io.Writer) error {
+	if next == nil {
+		return apperror.New("zmodemNoOutputTarget", nil)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return io.ErrClosedPipe
+	}
+	if lease == 0 || g.lease != lease || g.native == nil {
+		return errTerminalStreamLease
+	}
+	g.native = next
+	return nil
+}
+
+// forceNative installs a recovery drainer when no active transfer owns the gate.
+func (g *terminalOutputGate) forceNative(next io.Writer) (uint64, error) {
+	if next == nil {
+		return 0, apperror.New("zmodemNoOutputTarget", nil)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return 0, io.ErrClosedPipe
+	}
+	g.lease++
+	g.native = next
+	g.armed = nil
+	g.quietPrelude = false
+	g.preludeMarker = nil
+	g.preludeTail = nil
+	return g.lease, nil
+}
+
+// restoreFromProtocol replays trailing shell output while holding the output
+// gate lock, resets the passive output guard scanner/quarantine state if used,
+// and returns the output stream to normal terminal rendering.
+func (g *terminalOutputGate) restoreFromProtocol(
+	lease uint64, replay func() []byte, guard *nativeOnlyOutputGuard,
+) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return io.ErrClosedPipe
+	}
+	if lease == 0 || g.lease != lease || g.native == nil {
+		return errTerminalStreamLease
+	}
+	var trailing []byte
+	if replay != nil {
+		trailing = replay()
+	}
+	if guard != nil && g.legacy == guard {
+		guard.mu.Lock()
+		if err := writeNativeGateBytes(guard.writer, trailing); err != nil {
+			guard.mu.Unlock()
+			return err
+		}
+		guard.quarantined = false
+		guard.claimed = false
+		guard.capture = false
+		guard.captured = nil
+		guard.scanner = nativeZmodemStartScanner{quarantineMalformed: false}
+		guard.mu.Unlock()
+	} else if err := writeNativeGateBytes(g.legacy, trailing); err != nil {
+		return err
+	}
+	g.native = nil
+	g.quietPrelude = false
+	g.preludeMarker = nil
+	g.preludeTail = nil
+	g.scanner = nativeZmodemStartScanner{}
+	return nil
+}
+
 func (g *terminalOutputGate) close() {
 	g.mu.Lock()
 	defer g.mu.Unlock()

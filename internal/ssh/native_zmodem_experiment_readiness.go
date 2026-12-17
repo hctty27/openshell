@@ -63,7 +63,7 @@ func (m *Manager) NativeZmodemExperimentalReadiness(
 	if c.nativeTerminalPoisoned {
 		return nativeZmodemReadiness("needs_reconnect", apperror.New("zmodemNeedsReconnect", nil).Error())
 	}
-	if isJumpServerVersion(c.serverVersion) || c.readiness.isJumpServer() {
+	if c.readiness.isAssetMenu() {
 		return nativeZmodemReadiness("jumpserver_unsupported", apperror.New("zmodemJumpServerUnsupported", nil).Error())
 	}
 	if c.aiController != nil || c.nativeTerminalTransfer != nil || c.nativeZmodemSelectionPassive {

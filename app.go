@@ -42,7 +42,8 @@ type App struct {
 	pickAIUploadFile func() (string, error)
 	pickDirectory func() (string, error)
 	pickNativeZmodemFile func() (string, error)
-	pickNativeZmodemFiles func() ([]string, error)
+	pickNativeZmodemFiles func(dir, title string) ([]string, error)
+	pickZmodemDownloadDir func(dir, title string) (string, error)
 	pickKey      func() (string, error)
 	pickImport func() (string, error)
 	pickBackupRead func() (string, error)
@@ -93,6 +94,10 @@ type AppState struct {
 	LocalShell string `json:"localShell"`
 	PreserveTerminalHistory bool `json:"preserveTerminalHistory"`
 	ConfirmActiveDisconnect bool              `json:"confirmActiveDisconnect"`
+	ZmodemDownloadMode     string              `json:"zmodemDownloadMode"`
+	ZmodemConflictPolicy   string              `json:"zmodemConflictPolicy"`
+	ZmodemAutoClose        bool                `json:"zmodemAutoClose"`
+	TerminalDropAction     string              `json:"terminalDropAction"`
 	SplitRatio             int                 `json:"splitRatio"`
 	SessionSidebarMode     string              `json:"sessionSidebarMode"`
 	SessionSidebarWidth    int                 `json:"sessionSidebarWidth"`
@@ -331,6 +336,17 @@ func (a *App) State() (AppState, error) {
 	if e != nil { return AppState{}, e }
 	detailsExpanded, e := a.store.GetPreference(a.ctx, "sessionDetailsExpanded")
 	if e != nil { return AppState{}, e }
+	zmodemDownloadMode, e := a.store.GetPreference(a.ctx, "zmodemDownloadMode")
+	if e != nil { return AppState{}, e }
+	if zmodemDownloadMode != "auto" { zmodemDownloadMode = "ask" }
+	zmodemConflictPolicy, e := a.store.GetPreference(a.ctx, "zmodemConflictPolicy")
+	if e != nil { return AppState{}, e }
+	if zmodemConflictPolicy != "overwrite" && zmodemConflictPolicy != "skip" { zmodemConflictPolicy = "rename" }
+	zmodemAutoClose, e := a.store.GetPreference(a.ctx, "zmodemAutoClose")
+	if e != nil { return AppState{}, e }
+	terminalDropAction, e := a.store.GetPreference(a.ctx, "terminalDropAction")
+	if e != nil { return AppState{}, e }
+	if terminalDropAction != "sftp" { terminalDropAction = "zmodem" }
 	return AppState{
 		KeepAliveSeconds: keepAliveSeconds,
 		AutoReconnect: autoReconnect != "false",
@@ -340,6 +356,10 @@ func (a *App) State() (AppState, error) {
 		LocalShell: localShell,
 		PreserveTerminalHistory: preserveHistory != "false",
 		ConfirmActiveDisconnect: confirmDisconnect != "false",
+		ZmodemDownloadMode: zmodemDownloadMode,
+		ZmodemConflictPolicy: zmodemConflictPolicy,
+		ZmodemAutoClose: zmodemAutoClose == "true",
+		TerminalDropAction: terminalDropAction,
 		Language: language,
 		Sessions: sessions, Groups: groups,
 		FontSize: font, Theme: theme, TerminalTheme: terminalTheme,
@@ -510,10 +530,16 @@ func (a *App) SavePreference(key, value string) error {
 		if value != "single" && value != "multi" {
 			return apperror.New("unsupportedCommandBarLayout", nil)
 		}
-	case "autoCopySelection", "rightClickPaste", "logHighlights", "confirmMultilinePaste", "autoReconnect", "showDisconnectReason", "confirmActiveDisconnect", "preserveTerminalHistory":
+	case "autoCopySelection", "rightClickPaste", "logHighlights", "confirmMultilinePaste", "autoReconnect", "showDisconnectReason", "confirmActiveDisconnect", "preserveTerminalHistory", "zmodemAutoClose":
 		if value != "true" && value != "false" {
 			return apperror.New("booleanSettingsMustBeTrueOrFalse", nil)
 		}
+	case "zmodemDownloadMode":
+		if value != "ask" && value != "auto" { return apperror.New("unsupportedPreference", nil) }
+	case "zmodemConflictPolicy":
+		if value != "rename" && value != "overwrite" && value != "skip" { return apperror.New("unsupportedPreference", nil) }
+	case "terminalDropAction":
+		if value != "zmodem" && value != "sftp" { return apperror.New("unsupportedPreference", nil) }
 	case "keepAliveSeconds":
 		n, err := strconv.Atoi(value)
 		if err != nil || (n != 0 && n != 15 && n != 30 && n != 60) { return apperror.New("unsupportedPreference", nil) }
@@ -553,6 +579,22 @@ func (a *App) SavePreference(key, value string) error {
 		a.ssh.SetKeepAliveInterval(time.Duration(seconds) * time.Second)
 	}
 	return nil
+}
+
+func (a *App) zmodemConflictPolicy() string {
+	if a.store == nil {
+		return "rename"
+	}
+	value, err := a.store.GetPreference(a.ctx, "zmodemConflictPolicy")
+	if err != nil {
+		return "rename"
+	}
+	switch value {
+	case "overwrite", "skip":
+		return value
+	default:
+		return "rename"
+	}
 }
 
 func validateQuickCommands(raw string) error {

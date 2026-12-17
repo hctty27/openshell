@@ -117,6 +117,37 @@ func (g *terminalInputGate) restoreVerifiedPassive(lease uint64) error {
 	return nil
 }
 
+// restoreProtocol drops the protocol input lease and clears any passive
+// input block once output recovery has completed.
+func (g *terminalInputGate) restoreProtocol(lease uint64) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return io.ErrClosedPipe
+	}
+	if !g.leased || lease == 0 || lease != g.lease {
+		return errNativeTerminalInputLease
+	}
+	g.passiveBlocked.Store(false)
+	g.leased = false
+	return nil
+}
+
+func (g *terminalInputGate) clearPassiveBlock() {
+	g.passiveBlocked.Store(false)
+}
+
+func (g *terminalInputGate) forceTakeover() (uint64, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return 0, io.ErrClosedPipe
+	}
+	g.lease++
+	g.leased = true
+	return g.lease, nil
+}
+
 func (g *terminalInputGate) close() {
 	g.mu.Lock()
 	defer g.mu.Unlock()

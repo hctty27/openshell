@@ -70,6 +70,8 @@ type connection struct {
 	passiveZmodem bool
 	nativeZmodemSelectionID uint64 // per-connection picker generation; never reused while this SSH session lives
 	nativeTerminalPoisoned bool
+	pendingUploadPaths []string
+	pendingUploadExpiry time.Time
 	nativeAutoInput nativeAutoInputTracker
 	aiController *AITerminalLease
 	readiness terminalShellReadiness

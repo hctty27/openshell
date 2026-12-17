@@ -130,44 +130,32 @@ func nativeAutoType(t *testing.T, m *Manager, ref domain.ConnectionRef, data str
 	}
 }
 
-func TestNativeAutoCommandRequiresReadyExactSessionAndWorkingSidecar(t *testing.T) {
+func TestNativeAutoCommandPassesTypedCommandsStraightToPty(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		ready bool
+		name    string
+		ready   bool
 		enabled bool
-		want string
-		intercept bool
+		cmd     string
 	}{
-		{"ready", true, true, "rz\x15", true},
-		{"unknown shell", false, true, "rz\x15", false},
-		{"disabled", true, false, "rz\x15", false},
+		{"ready upload", true, true, "rz\r"},
+		{"unknown shell upload", false, true, "rz\r"},
+		{"disabled upload", true, false, "rz\r"},
+		{"overwrite flag", true, true, "rz -y\r"},
+		{"download with args", true, true, "sz -q report.bin\r"},
+		{"multiline", true, true, "rz\rwhoami\r"},
+		{"compound", true, true, "cd /tmp && rz -y\r"},
+		{"tmux alternate screen", false, true, "rz\r"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, ref, input, events := nativeAutoTestManager(t, tc.ready, tc.enabled)
-			nativeAutoType(t, m, ref, "r")
-			nativeAutoType(t, m, ref, "z")
-			nativeAutoType(t, m, ref, "\r")
-			if got := input.String(); got != tc.want {
-				t.Fatalf("unsafe remote command: %q != %q", got, tc.want)
+			nativeAutoType(t, m, ref, tc.cmd)
+			if got := input.String(); got != tc.cmd {
+				t.Fatalf("terminal input was modified: got %q, want %q", got, tc.cmd)
 			}
-			select {
-			case event := <-events:
-				if !tc.intercept || event["direction"] != "upload" || event["sessionName"] != "Linux" || event["ref"] != ref {
-					t.Fatalf("unexpected intent event: %+v", event)
-				}
-			default:
-				if tc.intercept { t.Fatal("missing native intent") }
+			if len(events) != 0 {
+				t.Fatalf("typing alone triggered an intent before remote ZMODEM header: %d", len(events))
 			}
 		})
-	}
-}
-
-func TestNativeAutoCommandMissingSidecarRejectsBeforeEnter(t *testing.T) {
-	m, ref, input, events := nativeAutoTestManager(t, true, true)
-	m.ConfigureNativeZmodemAuto(filepath.Join(t.TempDir(), "not-found.exe"))
-	nativeAutoType(t, m, ref, "rz\r")
-	if input.String() != "rz\x15" || len(events) != 0 {
-		t.Fatalf("unavailable sidecar was not rejected before remote execution: %q", input.String())
 	}
 }
 
@@ -178,67 +166,33 @@ func TestNativeAutoCommandRejectsStaleGeneration(t *testing.T) {
 	if err := m.Write(stale, base64.StdEncoding.EncodeToString([]byte("rz\r"))); err == nil {
 		t.Fatal("stale terminal command was accepted")
 	}
-	if input.Len() != 0 || len(events) != 0 { t.Fatal("stale intent reached an active terminal") }
-}
-
-func TestNativeAutoCommandBackspaceAndPasteSafetyAtManagerWrite(t *testing.T) {
-	cases := []struct { name string; parts []string; wire string; expectedIntent string; expectedError bool }{
-		{"backspace to rz", []string{"rzz", "\x7f", "\r"}, "rzz\x7f\x15", "upload", false},
-		{"backspace to rz -y", []string{"rz -yx", "\x7f", "\r"}, "rz -yx\x7f\x15", "upload-overwrite", false},
-		{"multiline paste", []string{"rz\rwhoami\r"}, "\x15", "", true},
-		{"paste after partial command", []string{"rz", "\rwhoami\r"}, "rz\x15", "", true},
-		{"LF newline", []string{"rz\n"}, "rz\x15", "upload", false},
-		{"leading spaces", []string{"  rz\r"}, "  rz\x15", "upload", false},
-		{"empty line kill", []string{"\x15", "rz\r"}, "\x15rz\x15", "upload", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			m, ref, wire, events := nativeAutoTestManager(t, true, true)
-			var rejected []string
-			oldEmit := m.emit
-			m.emit = func(name string, payload any) {
-				oldEmit(name, payload)
-				if name == "ssh:native-zmodem-command-error" {
-					rejected = append(rejected, payload.(map[string]any)["error"].(string))
-				}
-			}
-			for _, part := range tc.parts { nativeAutoType(t, m, ref, part) }
-			if got := wire.String(); got != tc.wire { t.Fatalf("got wire %q, want %q", got, tc.wire) }
-			if tc.expectedError && len(rejected) != 1 { t.Fatalf("expected rejection, got %v", rejected) }
-			if !tc.expectedError && len(rejected) != 0 { t.Fatalf("unexpected rejection: %v", rejected) }
-			if tc.expectedIntent == "" {
-				if len(events) != 0 { t.Fatal("unsafe paste started a file picker") }
-			} else {
-				select {
-				case event := <-events:
-					if event["direction"] != tc.expectedIntent { t.Fatalf("intent mismatch: %v", event) }
-				default: t.Fatal("native picker missing")
-				}
-			}
-		})
-	}
-}
-
-func TestNativeAutoCommandBlocksInProgramAndAfterEditing(t *testing.T) {
-	m, ref, input, events := nativeAutoTestManager(t, true, true)
-	nativeAutoType(t, m, ref, "r")
-	nativeAutoType(t, m, ref, "\x7f")
-	nativeAutoType(t, m, ref, "z\r")
-	if input.String() != "r\x7fz\r" || len(events) != 0 {
-		t.Fatal("edited command must stay on legacy path")
+	if input.Len() != 0 || len(events) != 0 {
+		t.Fatal("stale intent reached an active terminal")
 	}
 }
 
 func TestNativeAutoCommandPickerBlocksTypingUntilReleased(t *testing.T) {
 	m, ref, input, events := nativeAutoTestManager(t, true, true)
-	nativeAutoType(t, m, ref, "rz\r")
+	c := m.connections[ref.TabID]
+	guard := newNativeOnlyOutputGuardPassive(&bytes.Buffer{}, func() {},
+		c.inputGate.blockPassiveInput, func(frame byte) { go m.handleNativePassiveFrame(ref, c, frame) })
+	c.outputGuard = guard
+	c.outputGate = newTerminalOutputGate(guard)
+
+	if _, err := c.outputGate.Write(nativeZmodemHeaderFixture(1)); err != nil {
+		t.Fatal(err)
+	}
+	var id uint64
 	select {
 	case intent := <-events:
-		if intent["direction"] != "upload" { t.Fatalf("unexpected intent: %v", intent) }
-	default:
+		if intent["direction"] != "upload" {
+			t.Fatalf("unexpected intent: %v", intent)
+		}
+		id = intent["selectionId"].(uint64)
+	case <-time.After(2 * time.Second):
 		t.Fatal("native picker did not open")
 	}
-	if got := input.String(); got != "rz\x15" { t.Fatalf("unexpected initial wire: %q", got) }
+
 	key := base64.StdEncoding.EncodeToString([]byte("pwd\r"))
 	if err := m.Write(ref, key); !errors.Is(err, errNativeTerminalInputBusy) {
 		t.Fatalf("picker did not reserve user input: %v", err)
@@ -248,29 +202,49 @@ func TestNativeAutoCommandPickerBlocksTypingUntilReleased(t *testing.T) {
 	}
 	stale := ref
 	stale.Generation++
-	if m.ReleaseNativeZmodemSelection(stale, 1) { t.Fatal("stale generation released a picker") }
-	if m.ReleaseNativeZmodemSelection(ref, 2) { t.Fatal("stale selection ID released a live picker") }
+	if m.ReleaseNativeZmodemSelection(stale, id) {
+		t.Fatal("stale generation released a picker")
+	}
+	if m.ReleaseNativeZmodemSelection(ref, id+1) {
+		t.Fatal("stale selection ID released a live picker")
+	}
 	if err := m.Write(ref, key); !errors.Is(err, errNativeTerminalInputBusy) {
 		t.Fatalf("stale picker cancellation released live SSH input: %v", err)
 	}
-	if !m.ReleaseNativeZmodemSelection(ref, 1) { t.Fatal("current picker could not be released") }
+	if !m.ReleaseNativeZmodemSelection(ref, id) {
+		t.Fatal("current picker could not be released")
+	}
 	if err := m.Write(ref, key); err != nil {
 		t.Fatalf("selection cancellation did not restore typing: %v", err)
 	}
-	if got := input.String(); got != "rz\x15pwd\r" {
-		t.Fatalf("unexpected output after picker cancellation: %q", got)
+	if !strings.HasSuffix(input.String(), "pwd\r") {
+		t.Fatalf("unexpected output after picker cancellation: %q", input.String())
 	}
 }
 
-
 func TestNativeZmodemPickerCancellationAllowsImmediateSecondTransfer(t *testing.T) {
-	for _, command := range []string{"rz", "rz -y", "sz report.bin"} {
-		t.Run(command, func(t *testing.T) {
-			m, ref, input, events := nativeAutoTestManager(t, true, true)
-			nativeAutoType(t, m, ref, command+"\r")
-			first := <-events
+	for _, frame := range []byte{1, 0} {
+		t.Run(string('0'+rune(frame)), func(t *testing.T) {
+			m, ref, _, events := nativeAutoTestManager(t, true, true)
+			c := m.connections[ref.TabID]
+			guard := newNativeOnlyOutputGuardPassive(&bytes.Buffer{}, func() {},
+				c.inputGate.blockPassiveInput, func(f byte) { go m.handleNativePassiveFrame(ref, c, f) })
+			c.outputGuard = guard
+			c.outputGate = newTerminalOutputGate(guard)
+
+			if _, err := c.outputGate.Write(nativeZmodemHeaderFixture(frame)); err != nil {
+				t.Fatal(err)
+			}
+			var first map[string]any
+			select {
+			case first = <-events:
+			case <-time.After(2 * time.Second):
+				t.Fatal("first picker missing")
+			}
 			firstID, ok := first["selectionId"].(uint64)
-			if !ok || firstID == 0 { t.Fatalf("missing first picker generation: %v", first) }
+			if !ok || firstID == 0 {
+				t.Fatalf("missing first picker generation: %v", first)
+			}
 			if m.ReleaseNativeZmodemSelection(ref, firstID+1) {
 				t.Fatal("stale picker release unexpectedly succeeded")
 			}
@@ -278,7 +252,9 @@ func TestNativeZmodemPickerCancellationAllowsImmediateSecondTransfer(t *testing.
 				t.Fatal("first picker cancellation was rejected")
 			}
 
-			nativeAutoType(t, m, ref, command+"\r")
+			if _, err := c.outputGate.Write(nativeZmodemHeaderFixture(frame)); err != nil {
+				t.Fatal(err)
+			}
 			select {
 			case second := <-events:
 				secondID, ok := second["selectionId"].(uint64)
@@ -288,12 +264,8 @@ func TestNativeZmodemPickerCancellationAllowsImmediateSecondTransfer(t *testing.
 				if second["direction"] != first["direction"] {
 					t.Fatalf("second transfer changed direction: %v -> %v", first, second)
 				}
-			default:
-				t.Fatalf("second %q did not open a picker after cancellation", command)
-			}
-			want := command+"\x15"+command+"\x15"
-			if got := input.String(); got != want {
-				t.Fatalf("second rz/sz was not intercepted: got %q, want %q", got, want)
+			case <-time.After(2 * time.Second):
+				t.Fatal("second ZMODEM frame did not open a picker after cancellation")
 			}
 		})
 	}
@@ -306,182 +278,35 @@ func TestNativeAutoCommandDoesNotInterceptMySQLPrompt(t *testing.T) {
 	c.readiness.mu.Lock()
 	c.readiness.lastOutput = time.Now().Add(-time.Second)
 	c.readiness.mu.Unlock()
-	if c.readiness.readyProgram() != "mysql" { t.Fatal("fixture was not recognized as MySQL") }
+	if c.readiness.readyProgram() != "mysql" {
+		t.Fatal("fixture was not recognized as MySQL")
+	}
 	nativeAutoType(t, m, ref, "rz\r")
 	if input.String() != "rz\r" || len(events) != 0 {
 		t.Fatalf("MySQL command was incorrectly treated as shell ZMODEM: %q", input.String())
 	}
 }
 
-// Overwrite must survive the actual terminal input gate and arrive at the
-// file picker as a distinct mode, never as a silent normal upload.
-func TestNativeAutoCommandOverwriteEmitsExactIntent(t *testing.T) {
-	m, ref, input, events := nativeAutoTestManager(t, true, true)
-	nativeAutoType(t, m, ref, "rz -y\r")
-	if got := input.String(); got != "rz -y\x15" {
-		t.Fatalf("remote command was not intercepted: %q", got)
-	}
-	select {
-	case event := <-events:
-		if event["direction"] != "upload-overwrite" || event["ref"] != ref ||
-			event["remotePath"] != "" {
-			t.Fatalf("overwrite intent lost: %+v", event)
-		}
-	default:
-		t.Fatal("missing overwrite picker intent")
-	}
-}
-
-// A newly emitted Bash prompt must allow native rz/sz interception
-// immediately. AI execution retains its separate 250 ms settle check.
-func TestNativeAutoCommandFreshShellPromptWithoutSettlingDelay(t *testing.T) {
-	for _, tc := range []struct {
-		name, command, direction, path string
-	}{
-		{"upload", "rz", "upload", ""},
-		{"overwrite", "rz -y", "upload-overwrite", ""},
-		{"download", "sz report.bin", "download", "report.bin"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			m, ref, input, events := nativeAutoTestManager(t, false, true)
-			c := m.connections[ref.TabID]
-			c.readiness.observe([]byte("file list\r\n[root@localhost hc]# "))
-			if err := c.readiness.checkReady(); err == nil {
-				t.Fatal("test fixture must still be inside the AI settle window")
-			}
-			for _, ch := range tc.command {
-				nativeAutoType(t, m, ref, string(ch))
-			}
-			nativeAutoType(t, m, ref, "\r")
-			if got, want := input.String(), tc.command+"\x15"; got != want {
-				t.Fatalf("unexpected remote input: got %q want %q", got, want)
-			}
-			select {
-			case event := <-events:
-				if event["direction"] != tc.direction || event["remotePath"] != tc.path {
-					t.Fatalf("incorrect picker intent: %+v", event)
-				}
-			default:
-				t.Fatal("fresh prompt did not trigger the native picker")
-			}
-		})
-	}
-}
-
-// A missing prompt may not trigger a picker, but sending Enter would start
-// remote lrzsz and cause unsolicited ZMODEM frames and terminal quarantine.
-func TestNativeAutoCommandUnknownPromptRejectsWithoutRemoteEnter(t *testing.T) {
-	var notices []string
-	m, ref, input, events := nativeAutoTestManager(t, false, true)
-	m.emit = func(name string, payload any) {
-		if name == "ssh:native-zmodem-command-error" {
-			notices = append(notices, payload.(map[string]any)["error"].(string))
-		}
-	}
-	for _, cmd := range []string{"rz", "rz -y", "sz report.bin"} {
-		input.Reset()
-		nativeAutoType(t, m, ref, cmd+"\r")
-		if got := input.String(); got != cmd+"\x15" {
-			t.Fatalf("%q escaped into remote program: %q", cmd, got)
-		}
-	}
-	if len(events) != 0 || len(notices) != 3 {
-		t.Fatalf("unexpected picker intents or rejection notices: events=%d notices=%v", len(events), notices)
-	}
-}
-
-// A recognized REPL or alternate-screen application must not be treated as
-// a verified POSIX Shell simply because its input resembles rz/sz.
-func TestNativeAutoCommandKnownREPLAndAlternateScreenBypass(t *testing.T) {
-	for _, name := range []string{"mysql", "alternate"} {
-		t.Run(name, func(t *testing.T) {
-			m, ref, input, events := nativeAutoTestManager(t, false, true)
-			c := m.connections[ref.TabID]
-			if name == "mysql" {
-				c.readiness.observe([]byte("Welcome to the MySQL monitor\r\nmysql> "))
-			} else {
-				c.readiness.observe([]byte("\x1b[?1049h"))
-			}
-			nativeAutoType(t, m, ref, "rz\r")
-			if input.String() != "rz\r" || len(events) != 0 {
-				t.Fatalf("modified a non-Shell input: %q", input.String())
-			}
-		})
-	}
-}
-
-// v1.0.34 report C: after a refused line (rz -b, sz a b, true && rz) was
-// erased with Ctrl-U at a verified prompt, the next rz was refused with
-// zmodemPromptUnverified until another command or Enter was sent.
-func TestNativeAutoCommandRefusedLineKeepsPromptVerified(t *testing.T) {
-	for _, refused := range []string{"rz -b", "sz a b", "true && rz", "sz -y x", "rz\rwhoami"} {
-		t.Run(refused, func(t *testing.T) {
-			m, ref, input, events := nativeAutoTestManager(t, true, true)
-			var notices []string
-			m.emit = func(name string, payload any) {
-				if name == "ssh:native-zmodem-command-error" {
-					notices = append(notices, payload.(map[string]any)["error"].(string))
-				}
-				if name == "ssh:native-zmodem-auto-intent" {
-					events <- payload.(map[string]any)
-				}
-			}
-			nativeAutoType(t, m, ref, refused+"\r")
-			if len(notices) != 1 || strings.Contains(notices[0], "zmodemPromptUnverified") {
-				t.Fatalf("unexpected first notice: %v", notices)
-			}
-			input.Reset()
-			nativeAutoType(t, m, ref, "rz\r")
-			if got := input.String(); got != "rz\x15" {
-				t.Fatalf("unexpected wire: %q", got)
-			}
-			select {
-			case event := <-events:
-				if event["direction"] != "upload" {
-					t.Fatalf("unexpected intent: %v", event)
-				}
-			default:
-				t.Fatalf("rz after refused %q did not open the picker: %v", refused, notices)
-			}
-		})
-	}
-}
-
-// B4: with passive ZMODEM, rz/sz that cannot be pre-checked is sent to the
-// remote unchanged instead of being erased; the passive guard takes over.
-func TestNativeAutoCommandPassivePassesUncheckedTransfersThrough(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		ready   bool
-		command string
-	}{
-		{"compound", true, "cd /tmp && rz -y"},
-		{"sudo", true, "sudo sz f"},
-		{"function", true, "f(){ sz \"$@\"; }; f a"},
-		{"unknown prompt", false, "sz -q /tmp/x"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			m, ref, input, events := nativeAutoTestManager(t, tc.ready, true)
-			m.connections[ref.TabID].passiveZmodem = true
-			var notices []string
-			m.emit = func(name string, payload any) {
-				if name == "ssh:native-zmodem-command-error" {
-					notices = append(notices, payload.(map[string]any)["error"].(string))
-				}
-			}
-			nativeAutoType(t, m, ref, tc.command+"\r")
-			if got := input.String(); got != tc.command+"\r" {
-				t.Fatalf("passive command was not sent unchanged: %q", got)
-			}
-			if len(notices) != 0 || len(events) != 0 {
-				t.Fatalf("unexpected rejection or picker: %v %d", notices, len(events))
-			}
-		})
-	}
-	// Without passive the same input is still refused.
+func TestNativeAutoCommandManualNewlineClearsQueuedUploadPaths(t *testing.T) {
 	m, ref, input, _ := nativeAutoTestManager(t, true, true)
-	nativeAutoType(t, m, ref, "cd /tmp && rz -y\r")
-	if got := input.String(); got != "cd /tmp && rz -y\x15" {
-		t.Fatalf("non-passive compound transfer escaped: %q", got)
+	c := m.connections[ref.TabID]
+	c.outputGuard = newNativeOnlyOutputGuardPassive(&bytes.Buffer{}, func() {}, c.inputGate.blockPassiveInput, func(byte) {})
+	localFile := filepath.Join(t.TempDir(), "upload.bin")
+	if err := os.WriteFile(localFile, []byte("hello"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := m.QueueZmodemUpload(ref, []string{localFile})
+	if err != nil || id != 0 {
+		t.Fatalf("QueueZmodemUpload: id=%d err=%v", id, err)
+	}
+	if got := input.String(); got != "rz\r" {
+		t.Fatalf("QueueZmodemUpload wrote %q; want rz\\r", got)
+	}
+	nativeAutoType(t, m, ref, "ls\r")
+	m.mu.Lock()
+	remaining := len(c.pendingUploadPaths)
+	m.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("pendingUploadPaths not cleared on manual command enter: %d", remaining)
 	}
 }

@@ -55,9 +55,9 @@ func TestNativeZmodemPassiveLiveInteractivePTY(t *testing.T) {
 		}
 	}
 
-	// Hook installation is now the default whenever the sidecar is configured.
-	// The VERIFIED_E2E env only selects the shorter "recovery-focused" case
-	// list used by CI; it no longer enables the hook itself.
+	// Protocol-level PTY recovery restores the shell cleanly without installing
+	// a remote Bash hook. The VERIFIED_E2E env selects the shorter recovery-focused
+	// case list used by CI.
 	verifiedBash := true
 	focusRecovery := os.Getenv("OPENSHELL_ZMODEM_PASSIVE_VERIFIED_E2E") == "1"
 	largeKiB := 0
@@ -173,25 +173,8 @@ func TestNativeZmodemPassiveLiveInteractivePTY(t *testing.T) {
 				case <-time.After(20*time.Millisecond):
 				}
 			}
-			if verifiedBash {
-				// Production Manager must install, challenge and acknowledge the
-				// Bash hook itself; this E2E no longer installs it manually.
-				deadline := time.After(8*time.Second)
-				for {
-					manager.mu.Lock()
-					conn := manager.connections[ref.TabID]
-					installed := conn != nil && conn.passiveBashHookToken != "" &&
-						!conn.passiveBashHookInstalling && !conn.nativeTerminalPoisoned
-					manager.mu.Unlock()
-					if installed { break }
-					select {
-					case <-deadline: t.Fatal("Manager did not automatically install Bash recovery hook")
-					case <-time.After(20*time.Millisecond):
-					}
-				}
-			}
-			// The input begins with bash, so OpenShell cannot replace it
-			// with its literal-command Ctrl-U / re-exec path.
+			// The input begins with bash, so OpenShell executes it directly as a shell command
+			// and detects the resulting unsolicited ZMODEM protocol header on the PTY stream.
 			wire := "bash -c " + nativePassiveShellQuote(remoteCommand) + "\r"
 			firstWire := wire
 			missingSource := tc.name == "remote-sz-missing"
@@ -341,7 +324,7 @@ func TestNativeZmodemPassiveLiveInteractivePTY(t *testing.T) {
 				} else {
 					verifyNativeLiveFile(t,localPath,filepath.Join(remoteHome,fileName))
 				}
-				t.Logf("real remote %s: Manager auto-installed Bash, two consecutive native transfers and intervening Bash command succeeded; SHA-256 %x",tc.name,sha256.Sum256(payload))
+				t.Logf("real remote %s: protocol-level PTY recovery, two consecutive native transfers and intervening Bash command succeeded; SHA-256 %x",tc.name,sha256.Sum256(payload))
 			} else {
 				if !unsafe { t.Fatal("unattested remote exit incorrectly restored PTY") }
 				if err := manager.Write(ref, base64.StdEncoding.EncodeToString([]byte("pwd\r")));

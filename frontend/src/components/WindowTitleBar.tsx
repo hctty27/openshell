@@ -4,15 +4,26 @@ import { Window } from "@wailsio/runtime";
 import { nativeDesktop } from "../bridge";
 import { t } from "../i18n";
 import type { Tab } from "../types";
+import type { NativeZmodemBatch } from "../features/transfers/useNativeZmodemTransfers";
 import TransferCenter from "./TransferCenter";
 
 interface Props {
   tabs: Tab[];
   onSettings(): void;
   onNotice(error: unknown): void;
+  nativeBatches?: Record<string, NativeZmodemBatch>;
+  onCancelNative?(key: string, batch: NativeZmodemBatch): void;
+  onOpenLocalPath?(path: string): void;
 }
 
-export default function WindowTitleBar({ tabs, onSettings, onNotice }: Props) {
+export default function WindowTitleBar({
+  tabs,
+  onSettings,
+  onNotice,
+  nativeBatches,
+  onCancelNative,
+  onOpenLocalPath,
+}: Props) {
   const [maximised, setMaximised] = useState(false);
 
   useEffect(() => {
@@ -43,7 +54,13 @@ export default function WindowTitleBar({ tabs, onSettings, onNotice }: Props) {
       </div>
       <div className="window-titlebar-drag-area" onDoubleClick={toggleMaximise} aria-hidden="true" />
       <div className="window-titlebar-actions">
-        <TransferCenter tabs={tabs} onNotice={onNotice} />
+        <TransferCenter
+          tabs={tabs}
+          onNotice={onNotice}
+          nativeBatches={nativeBatches}
+          onCancelNative={onCancelNative}
+          onOpenLocalPath={onOpenLocalPath}
+        />
         <button type="button" className="window-titlebar-settings"
           title={t("common:settings")} aria-label={t("common:settings")}
           onClick={onSettings}>

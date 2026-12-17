@@ -43,10 +43,10 @@ func TestNativePassiveDetectsRemoteFrameAndOpensOnlyMatchingPicker(t *testing.T)
 				t.Fatalf("SSH input escaped passive lock: %v", err)
 			}
 			if !m.ReleaseNativeZmodemSelection(ref, id) { t.Fatal("picker cancellation was rejected") }
-			if _, err := c.inputGate.Write([]byte("manual")); !errors.Is(err, errNativeTerminalInputBusy) {
-				t.Fatalf("passive cancellation falsely recovered PTY: %v", err)
+			if _, err := c.inputGate.Write([]byte("manual")); err != nil {
+				t.Fatalf("passive cancellation did not recover PTY: %v", err)
 			}
-			if !c.nativeTerminalPoisoned { t.Fatal("unverified remote completion did not poison shell") }
+			if c.nativeTerminalPoisoned { t.Fatal("cancelled picker left shell poisoned") }
 			if _, _, pending := guard.pendingCapture(); pending {
 				t.Fatal("cancelled passive picker retained protocol bytes in memory")
 			}
@@ -87,14 +87,14 @@ func TestNativePassiveCaptureDeniedWhenSSHContextIsBusy(t *testing.T) {
 var _ io.Writer = (*bytes.Buffer)(nil)
 
 
-func TestNativePassiveSelectionExpiryIsFailClosedAndGenerationScoped(t *testing.T) {
+func TestNativePassiveSelectionExpiryRecoversCleanlyAndIsGenerationScoped(t *testing.T) {
 	m, ref, _, intents := nativeAutoTestManager(t, true, true)
 	c := m.connections[ref.TabID]
 	var visible bytes.Buffer
 	var sequence []string
 	originalEmit := m.emit
 	m.emit = func(name string, payload any) {
-		if name == "ssh:native-zmodem-unsupported" || name == "ssh:native-zmodem-selection" {
+		if name == "ssh:native-zmodem-command-error" || name == "ssh:native-zmodem-selection" {
 			sequence = append(sequence, name)
 		}
 		originalEmit(name, payload)
@@ -123,18 +123,18 @@ func TestNativePassiveSelectionExpiryIsFailClosedAndGenerationScoped(t *testing.
 		t.Fatal("active passive picker was not expired")
 	}
 	if len(sequence) != 2 ||
-		sequence[0] != "ssh:native-zmodem-unsupported" ||
-		sequence[1] != "ssh:native-zmodem-selection" {
-		t.Fatalf("unsafe UI release order: %v", sequence)
+		sequence[0] != "ssh:native-zmodem-selection" ||
+		sequence[1] != "ssh:native-zmodem-command-error" {
+		t.Fatalf("unexpected UI release/timeout event sequence: %v", sequence)
 	}
-	if !c.nativeTerminalPoisoned || c.nativeZmodemSelection || c.nativeZmodemSelectionPassive {
-		t.Fatal("expired picker retained ownership or incorrectly restored the terminal")
+	if c.nativeTerminalPoisoned || c.nativeZmodemSelection || c.nativeZmodemSelectionPassive {
+		t.Fatal("expired picker retained ownership or left shell poisoned")
 	}
 	if _, _, pending := guard.pendingCapture(); pending {
 		t.Fatal("expired picker still buffers remote protocol bytes")
 	}
-	if _, err := c.inputGate.Write([]byte("ls\r")); !errors.Is(err, errNativeTerminalInputBusy) {
-		t.Fatalf("terminal typing was allowed after expiry: %v", err)
+	if _, err := c.inputGate.Write([]byte("ls\r")); err != nil {
+		t.Fatalf("terminal typing was not restored after expiry: %v", err)
 	}
 	if m.expireNativePassiveSelection(ref, c, id) {
 		t.Fatal("duplicate timeout changed a completed picker")

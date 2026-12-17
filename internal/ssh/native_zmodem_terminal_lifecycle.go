@@ -56,23 +56,17 @@ func (m *Manager) ReleaseNativeZmodemSelection(ref domain.ConnectionRef, selecti
 	c.nativeZmodemSelection = false
 	c.nativeZmodemSelectionPassive = false
 	var recovery *nativeTerminalTransferTask
-	var recoveryCtx context.Context
-	var token string
 	if passive {
 		// Reserve the exact generation until the cancellation handshake and
-		// verified Bash boundary finish. The UI remains locked until then.
+		// tail drain finish.
 		c.nativeTerminalPoisoned = true
-		if !c.passiveBashHookInstalling && c.passiveBashHookToken != "" &&
-			c.nativeTerminalTransfer == nil && c.aiController == nil &&
+		if c.nativeTerminalTransfer == nil && c.aiController == nil &&
 			c.inputGate != nil && c.outputGate != nil && guard != nil {
-			var cancel context.CancelFunc
-			recoveryCtx, cancel = context.WithCancel(context.Background())
+			_, cancel := context.WithCancel(context.Background())
 			recovery = &nativeTerminalTransferTask{ref: ref, cancel: cancel}
 			c.nativeTerminalTransfer = recovery
-			token = c.passiveBashHookToken
 		}
 	} else if c.nativeTerminalTransfer == nil && !c.nativeTerminalPoisoned {
-		// The explicit command was erased with Ctrl-U before executing.
 		c.readiness.restoreClearedNativeZmodemPrompt()
 	}
 	input, output := c.inputGate, c.outputGate
@@ -80,7 +74,7 @@ func (m *Manager) ReleaseNativeZmodemSelection(ref domain.ConnectionRef, selecti
 	restored := false
 	if recovery != nil {
 		coordinator := &nativeTerminalCoordinator{input: input, output: output}
-		restored = coordinator.cancelPassivePicker(recoveryCtx, guard, token)
+		restored = coordinator.cancelPassivePickerProtocol(guard)
 		recovery.cancel()
 		m.mu.Lock()
 		if current := m.connections[ref.TabID]; current != c || c.ref != ref ||
@@ -89,10 +83,14 @@ func (m *Manager) ReleaseNativeZmodemSelection(ref domain.ConnectionRef, selecti
 			return true // stale generation; do not emit a late recovery event
 		}
 		c.nativeTerminalTransfer = nil
-		if restored { c.nativeTerminalPoisoned = false }
+		if restored {
+			c.nativeTerminalPoisoned = false
+		}
 		m.mu.Unlock()
 	}
-	if passive && !restored && guard != nil { guard.discardCapture() }
+	if passive && !restored && guard != nil {
+		guard.discardCapture()
+	}
 	if passive && !restored {
 		// The frontend must learn that the PTY is unsafe before receiving
 		// the selection-release event. Never create a brief typing window.
