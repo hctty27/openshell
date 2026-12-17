@@ -133,6 +133,11 @@ func (m *Manager) ReadRemoteTextContext(ctx context.Context, ref domain.Connecti
 }
 
 func (m *Manager) SaveRemoteText(ref domain.ConnectionRef, name, expectedRevision, content string) (RemoteDocument,error) {
+    return m.SaveRemoteTextContext(context.Background(), ref, name, expectedRevision, content)
+}
+
+func (m *Manager) SaveRemoteTextContext(ctx context.Context, ref domain.ConnectionRef, name, expectedRevision, content string) (RemoteDocument,error) {
+    if err := ctx.Err(); err != nil { return RemoteDocument{}, err }
     if err:=protectRoot("remote",name);err!=nil {return RemoteDocument{},err}
     if !utf8.ValidString(content) || strings.ContainsRune(content,0) || int64(len(content))>maxEditSize {
         return RemoteDocument{},apperror.New("sftpAdvancedInvalidUTF8TextOrFileSizeExceeds1MiB",nil)
@@ -141,26 +146,30 @@ func (m *Manager) SaveRemoteText(ref domain.ConnectionRef, name, expectedRevisio
     c,release,err:=m.borrowRemote(ref)
     if err!=nil{return RemoteDocument{},err}
     defer release()
-    original,err:=loadDocument(c,name)
+    original,err:=loadDocumentContext(ctx,c,name,nil)
     if err!=nil{return RemoteDocument{},err}
     if original.Revision!=expectedRevision {return RemoteDocument{},apperror.New("sftpAdvancedRemoteFileChangedSinceItWasOpenedReloadBeforeSaving",nil)}
+    if err := ctx.Err(); err != nil { return RemoteDocument{}, err }
     info,err:=c.Stat(name)
     if err!=nil{return RemoteDocument{},err}
+    if err := ctx.Err(); err != nil { return RemoteDocument{}, err }
     suffix := domain.NewID()
     temp:=name+".openshell-edit-"+suffix+".tmp"
     out,err:=c.OpenFile(temp,os.O_CREATE|os.O_EXCL|os.O_WRONLY)
     if err!=nil{return RemoteDocument{},err}
     defer c.Remove(temp)
-    _,writeErr:=io.WriteString(out,content)
+    _,writeErr:=io.Copy(documentWriter{ctx: ctx, target: out}, strings.NewReader(content))
     closeErr:=out.Close()
     if writeErr!=nil{return RemoteDocument{},writeErr}
     if closeErr!=nil{return RemoteDocument{},closeErr}
+    if err := ctx.Err(); err != nil { return RemoteDocument{}, err }
     if err=c.Chmod(temp,info.Mode().Perm());err!=nil{return RemoteDocument{},err}
     // Re-check before atomic replacement. Concurrent edits from the same app
     // are serialized by the caller; unrelated writers may still race the rename.
-    current,err:=loadDocument(c,name)
+    current,err:=loadDocumentContext(ctx,c,name,nil)
     if err!=nil{return RemoteDocument{},err}
     if current.Revision!=expectedRevision {return RemoteDocument{},apperror.New("sftpAdvancedRemoteFileChangedDuringSave",nil)}
+    if err := ctx.Err(); err != nil { return RemoteDocument{}, err }
     if err=c.PosixRename(temp,name);err!=nil{return RemoteDocument{},apperror.Wrap("sftpAtomicReplaceFailed",err,nil)}
     digest:=sha256.Sum256([]byte(content))
     return RemoteDocument{Path:name,Content:content,Revision:hex.EncodeToString(digest[:]),Size:int64(len(content))},nil

@@ -35,6 +35,7 @@ type AITerminalLease struct {
     closed chan struct{}
     once sync.Once
     ready bool
+    psqlPagerDisabled bool
     program string
     poisoned bool
 }
@@ -159,9 +160,9 @@ func (lease *AITerminalLease) runMarker(ctx context.Context, command string, isP
     // cannot produce the marker and will fail closed.
     var source string
     if isProbe {
-        source = "printf '\\033]777;OpenShellAI;" + nonce + ";0\\007'\r"
+        source = "printf '\\033]777;OpenShellAI;" + nonce + ";0\\007\\n'\r"
     } else {
-        source = "{\n" + command + "\n}; __openshell_ai_rc=$?; printf '\\033]777;OpenShellAI;" + nonce + ";%s\\007' \"$__openshell_ai_rc\"\r"
+        source = "{\n" + command + "\n}; __openshell_ai_rc=$?; printf '\\033]777;OpenShellAI;" + nonce + ";%s\\007\\n' \"$__openshell_ai_rc\"\r"
     }
     if err := lease.send([]byte(source)); err != nil {
         lease.markFailed()
@@ -315,8 +316,7 @@ func cleanAITerminalOutput(p []byte, truncated bool) string {
         }
     }
     out:=strings.ToValidUTF8(string(p),"�")
-    out=terminalAIOsc.ReplaceAllString(out,"")
-    out=terminalAIColor.ReplaceAllString(out,"")
+    out=stripTerminalControls(out)
     out=strings.ReplaceAll(out,"\r","")
     out=strings.TrimSpace(out)
     if truncated {out+="\n[terminal output exceeded 64 KiB and was truncated]"}

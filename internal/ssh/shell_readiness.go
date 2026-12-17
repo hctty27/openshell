@@ -13,17 +13,26 @@ import (
 // A conservative Bash-style prompt fallback handles basic SSH hosts with no
 // shell integration, but never treats arbitrary "#" / "$" as a prompt.
 var (
-	shellBoundaryPattern = regexp.MustCompile("\x1b\\](?:133|633);([ABCD])(?:;[^\x07\x1b]*)?(?:\x07|\x1b\\\\)")
-	alternateBufferPattern = regexp.MustCompile("\x1b\\[\\?(?:47|1047|1049)([hl])")
-	mysqlPromptPattern = regexp.MustCompile(`^(?:mysql(?:@[A-Za-z0-9_.:-]+(?:\[[^\r\n\]]{0,120}\])?)?|MariaDB \[[^\r\n\]]{0,120}\])> ?$`)
-	redisPromptPattern = regexp.MustCompile(`^(?:redis> ?|(?:redis\s+)?(?:[A-Za-z0-9_.-]+|\[[0-9A-Fa-f:]+\]):[0-9]{1,5}(?:\[[0-9]+\])?> ?)$`)
-	psqlPromptPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,80}=[*!]?[>#] ?$`)
+	shellBoundaryPattern      = regexp.MustCompile("\x1b\\](?:133|633);([ABCD])(?:;[^\x07\x1b]*)?(?:\x07|\x1b\\\\)")
+	alternateBufferPattern    = regexp.MustCompile("\x1b\\[\\?(?:47|1047|1049)([hl])")
+	mysqlPromptPattern        = regexp.MustCompile(`^(?:mysql(?:@[A-Za-z0-9_.:-]+(?:\[[^\r\n\]]{0,120}\])?)?|MariaDB \[[^\r\n\]]{0,120}\])> ?$`)
+	redisPromptPattern        = regexp.MustCompile(`^(?:redis> ?|(?:redis\s+)?(?:[A-Za-z0-9_.-]+|\[[0-9A-Fa-f:]+\]):[0-9]{1,5}(?:\[[0-9]+\])?> ?)$`)
+	psqlPromptPattern         = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,80}=[*!]?[>#] ?$`)
 	psqlPasswordPromptPattern = regexp.MustCompile("(?i)^Password(?: for user [^:\\r\\n]{1,128})?:\\s*\\z")
 	psqlPasswordUserPromptPattern = regexp.MustCompile("(?i)^Password for user [^:\\r\\n]{1,128}:\\s*\\z")
-	mysqlCustomPromptPattern = regexp.MustCompile(`^\(?[A-Za-z0-9_.-]+@[A-Za-z0-9_.:-]+\)?[^\r\n>]{0,120}> ?$`)
-	shellPromptPattern = regexp.MustCompile("^(?:\\[[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+ [^\\r\\n]{0,120}\\]|[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:[^\\r\\n]{0,120}|[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+ [^\\r\\n]{0,120})[#$%] ?$")
-	terminalCSIPattern = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]")
-	terminalOSCPattern = regexp.MustCompile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)")
+	mysqlCustomPromptPattern  = regexp.MustCompile(`^\(?[A-Za-z0-9_.-]{1,64}@[A-Za-z0-9_.:-]{1,128}\)?[^\r\n>]{0,120}> ?$`)
+	shellEnvPrefix            = `^(?:\([^)\r\n]{1,40}\)\s+){0,2}`
+	shellPromptPattern        = regexp.MustCompile(shellEnvPrefix + `(?:\[[A-Za-z0-9_.-]{1,64}@[A-Za-z0-9_.-]{1,128} [^\r\n]{0,120}\]|[A-Za-z0-9_.-]{1,64}@[A-Za-z0-9_.-]{1,128}:[^\r\n]{0,120}|[A-Za-z0-9_.-]{1,64}@[A-Za-z0-9_.-]{1,128} [^\r\n]{0,120})[#$%❯➜λ] ?$`)
+	shellFishPromptPattern    = regexp.MustCompile(shellEnvPrefix + `[A-Za-z0-9_.-]{1,64}@[A-Za-z0-9_.-]{1,128} (?:~(?:/[^\r\n]{0,120})?|/[^\r\n]{0,120})> ?$`)
+	shellAlpinePromptPattern  = regexp.MustCompile(shellEnvPrefix + `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}:(?:~(?:/[^\r\n]{0,120})?|/[^\r\n]{0,120})[#$%] ?$`)
+	shellOMZPromptPattern     = regexp.MustCompile(shellEnvPrefix + `➜\s+[^\r\n]{1,120} $`)
+	shellStarshipPromptPattern = regexp.MustCompile(shellEnvPrefix + `[^\r\n]{0,120}(?:~|/|@)[^\r\n]{0,120}\s+[❯➜λ] ?$`)
+	shellTwoLinePromptMarker  = regexp.MustCompile(shellEnvPrefix + `[❯➜λ] ?$`)
+	terminalCSIPattern        = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]")
+	terminalOSCPattern        = regexp.MustCompile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)")
+	terminalDCSPattern        = regexp.MustCompile(`\x1bP(?:[^\x1b]|\x1b\x1b|\x1b[^\\])*\x1b\\`)
+	terminalCharsetPattern    = regexp.MustCompile(`\x1b[()#%*+\-./][0-9A-Za-z]`)
+	terminalModeEscapePattern = regexp.MustCompile(`\x1b[=>78c]`)
 )
 
 type terminalShellReadiness struct {
@@ -83,19 +92,29 @@ func (r *terminalShellReadiness) observe(p []byte) {
 
 	// For plain shells without integration, infer readiness only from a
 	// recognizable full prompt at the end of the current output.
-	if !r.jumpServer && strings.Contains(strings.ToLower(combined), "jumpserver") { r.jumpServer = true }
+	if !r.jumpServer && strings.ContainsAny(combined, "jJ") {
+		bannerWindow := combined
+		if len(bannerWindow) > 8192 {
+			bannerWindow = bannerWindow[len(bannerWindow)-8192:]
+		}
+		if strings.Contains(strings.ToLower(bannerWindow), "jumpserver") {
+			r.jumpServer = true
+		}
+	}
 	for _, banner := range []string{"Welcome to the MySQL monitor", "Welcome to the MariaDB monitor"} {
 		if index := strings.LastIndex(combined, banner); index >= 0 && index+len(banner) > previousBytes {
 			r.mysqlObserved = true
 		}
 	}
-	visible := strings.TrimRight(stripTerminalControls(combined), "\x00")
-	if index := strings.LastIndexAny(visible, "\r\n"); index >= 0 {
-		visible = visible[index+1:]
+	visibleFull := strings.TrimRight(stripTerminalControls(combined), "\x00")
+	visible := visibleFull
+	if index := strings.LastIndexAny(visibleFull, "\r\n"); index >= 0 {
+		visible = visibleFull[index+1:]
 	}
+	promptCandidate := len(visible) <= 512
 	// Returning to KoKo invalidates shell integration markers from the
 	// previously selected asset; the next asset may use a different shell.
-	if strings.TrimSpace(visible) == "Opt>" {
+	if promptCandidate && strings.TrimSpace(visible) == "Opt>" {
 		r.jumpServer = true
 		r.assetMenu = true
 		r.integration = false
@@ -104,9 +123,12 @@ func (r *terminalShellReadiness) observe(p []byte) {
 	// MySQL permits custom user@host]db> and user@host|db> prompt layouts.
 	// Require a previously observed MySQL welcome banner before trusting them.
 	// Database prompts require a different executor from the Shell marker protocol.
-	passwordPrompt := strings.TrimSpace(visible)
+	passwordPrompt := ""
+	if promptCandidate {
+		passwordPrompt = strings.TrimSpace(visible)
+	}
 	psqlLaunchKnown := r.program == "psql" || r.startedProgram == "psql"
-	if !r.assetMenu && psqlPasswordPromptPattern.MatchString(passwordPrompt) &&
+	if promptCandidate && !r.assetMenu && psqlPasswordPromptPattern.MatchString(passwordPrompt) &&
 		(psqlLaunchKnown || psqlPasswordUserPromptPattern.MatchString(passwordPrompt)) {
 		if !psqlLaunchKnown {
 			// libpq's named-user prompt is distinctive enough to recover a psql
@@ -119,17 +141,17 @@ func (r *terminalShellReadiness) observe(p []byte) {
 		r.psqlPasswordPrompt = true
 		r.prompt = false
 		r.manualInput = false
-	} else if !r.assetMenu && r.mysqlObserved && (mysqlPromptPattern.MatchString(visible) ||
+	} else if promptCandidate && !r.assetMenu && r.mysqlObserved && (mysqlPromptPattern.MatchString(visible) ||
 		mysqlCustomPromptPattern.MatchString(visible)) {
 		r.program = "mysql"
 		r.prompt = true
 		r.manualInput = false
-	} else if r.matchREPLPrompt(visible) {
+	} else if promptCandidate && r.matchREPLPrompt(visible) {
 		r.prompt = true
 		r.manualInput = false
 		r.startedProgram = ""
 		r.psqlPasswordPrompt = false
-	} else if shellPromptPattern.MatchString(visible) {
+	} else if promptCandidate && matchesShellPrompt(visibleFull, visible, r.mysqlObserved) {
 		if !r.integration || r.assetMenu || (r.program != "" && r.program != "shell") {
 			r.program = "shell"
 			r.prompt = true
@@ -152,12 +174,68 @@ func (r *terminalShellReadiness) observe(p []byte) {
 	r.tail = append(r.tail[:0], combined...)
 }
 
+func matchesSingleLineShellPrompt(visible string, mysqlObserved bool) bool {
+	if visible == "" || len(visible) > 512 {
+		return false
+	}
+	return shellPromptPattern.MatchString(visible) ||
+		shellAlpinePromptPattern.MatchString(visible) ||
+		shellOMZPromptPattern.MatchString(visible) ||
+		shellStarshipPromptPattern.MatchString(visible) ||
+		(!mysqlObserved && shellFishPromptPattern.MatchString(visible))
+}
+
+func matchesShellPrompt(visibleFull, visible string, mysqlObserved bool) bool {
+	if matchesSingleLineShellPrompt(visible, mysqlObserved) {
+		return true
+	}
+	if !shellTwoLinePromptMarker.MatchString(visible) {
+		return false
+	}
+	if idx := strings.LastIndexAny(visibleFull, "\r\n"); idx > 0 {
+		prev := previousNonEmptyPromptLine(visibleFull[:idx])
+		if len(prev) > 0 && len(prev) <= 160 &&
+			(strings.Contains(prev, "~") || strings.Contains(prev, "/") || strings.Contains(prev, "@") || strings.Contains(prev, "git")) {
+			return true
+		}
+	}
+	return false
+}
+
+func previousNonEmptyPromptLine(before string) string {
+	for len(before) > 0 {
+		idx := strings.LastIndexAny(before, "\r\n")
+		var line string
+		if idx < 0 {
+			line = before
+			before = ""
+		} else {
+			line = before[idx+1:]
+			before = before[:idx]
+		}
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
 func stripTerminalControls(text string) string {
+	if !strings.ContainsRune(text, '\x1b') {
+		return text
+	}
+	if strings.Contains(text, "\x1bP") {
+		text = terminalDCSPattern.ReplaceAllString(text, "")
+	}
 	if strings.Contains(text, "\x1b]") {
 		text = terminalOSCPattern.ReplaceAllString(text, "")
 	}
 	if strings.Contains(text, "\x1b[") {
 		text = terminalCSIPattern.ReplaceAllString(text, "")
+	}
+	if strings.ContainsRune(text, '\x1b') {
+		text = terminalCharsetPattern.ReplaceAllString(text, "")
+		text = terminalModeEscapePattern.ReplaceAllString(text, "")
 	}
 	return text
 }
@@ -170,29 +248,46 @@ func stripTerminalControls(text string) string {
 // from the lookbehind cannot be replayed after a program exits.
 func (r *terminalShellReadiness) observeREPLLaunchEcho(combined string, previousBytes int) {
 	start := 0
+	prevLine := ""
 	for i := range len(combined) {
 		b := combined[i]
 		if b != '\r' && b != '\n' { continue }
-		if i + 1 > previousBytes {
-			line := stripTerminalControls(combined[start:i])
-			if launched := replLaunchFromShellEcho(line); launched != "" {
+		line := stripTerminalControls(combined[start:i])
+		if i+1 > previousBytes {
+			if launched := replLaunchFromShellEchoWithPrev(prevLine, line); launched != "" {
 				r.startedProgram = launched
 			}
+		}
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			prevLine = trimmed
 		}
 		start = i + 1
 	}
 }
 
 func replLaunchFromShellEcho(line string) string {
-	// Every supported Shell prompt contains a user@host prefix.
-	if strings.IndexByte(line, '@') < 0 { return "" }
-	line = strings.TrimSpace(line)
-	for i := 0; i < len(line); i++ {
-		if line[i] != '#' && line[i] != '$' && line[i] != '%' { continue }
-		if !shellPromptPattern.MatchString(line[:i+1]) { continue }
-		// Old trailing prompts may be joined with a freshly echoed command.
-		// Keep looking for the last valid prompt, not just the first '#'.
-		if launched := replLaunchCommand(strings.TrimSpace(line[i+1:])); launched != "" {
+	return replLaunchFromShellEchoWithPrev("", line)
+}
+
+func replLaunchFromShellEchoWithPrev(prevLine, line string) string {
+	line = strings.TrimLeft(line, " \t")
+	if line == "" { return "" }
+	visibleFull := line
+	if prevLine != "" { visibleFull = prevLine + "\n" + line }
+	for i, ch := range line {
+		var end int
+		switch ch {
+		case '#', '$', '%', '❯', '➜', 'λ', '>':
+			end = i + len(string(ch))
+			// Include a single following space if the prompt pattern expects it (e.g. OMZ "➜  ~ ").
+		case ' ', '\t':
+			if !strings.Contains(line[:i], "➜") { continue }
+			end = i + 1
+		default:
+			continue
+		}
+		if !matchesShellPrompt(visibleFull, line[:end], false) { continue }
+		if launched := replLaunchCommand(strings.TrimSpace(line[end:])); launched != "" {
 			return launched
 		}
 	}

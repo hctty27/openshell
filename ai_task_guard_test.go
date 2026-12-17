@@ -53,7 +53,7 @@ func TestAIPreparedMessagesExposeFailureStatusWithoutChangingStoredOutput(t *tes
 
 func TestAIFixedInspectionDoesNotPromptForHallucinatedConfirmation(t *testing.T){
 	for _,d:=range aiOpsDefinitions(){
-		want:=d.name=="docker_logs"||d.name=="docker_container_action"
+		want:=d.name=="docker_container_action"
 		for _,mode:=range []string{"auto","review"}{
 			if got:=d.approval(aiToolPolicyContext{mode:mode,args:aiToolArguments{NeedsConfirmation:true}}).Required;got!=want{t.Fatalf("%s %s approval=%v want=%v",d.name,mode,got,want)}
 		}

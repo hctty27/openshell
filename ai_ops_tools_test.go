@@ -39,7 +39,7 @@ func TestAIOpsApprovalAndIndependentMode(t *testing.T){
 	for _,def:=range aiOpsDefinitions(){
 		if !def.independentOnly||def.fixedCommand==nil||def.execute==nil{t.Fatal("invalid ops wiring",def.name)}
 		for _,mode:=range []string{"auto","review"}{
-			want:=def.name=="docker_logs"||def.name=="docker_container_action"
+			want:=def.name=="docker_container_action"
 			if got:=def.approval(aiToolPolicyContext{mode:mode}).Required;got!=want{t.Fatalf("%s %s approval=%v want=%v",def.name,mode,got,want)}
 		}
 	}

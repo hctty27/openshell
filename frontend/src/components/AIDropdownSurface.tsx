@@ -96,7 +96,18 @@ export default function AIDropdownSurface({
 
   if (!open) return null;
   return createPortal(
-    <div ref={surfaceRef} className={`ai-dropdown-popover ${className}`.trim()}>
+    <div
+      ref={surfaceRef}
+      className={`ai-dropdown-popover ${className}`.trim()}
+      onKeyDown={event => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          onDismiss();
+          anchorRef.current?.focus();
+        }
+      }}
+    >
       {children}
     </div>,
     document.body,

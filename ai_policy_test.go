@@ -159,3 +159,37 @@ func TestAIToolFailuresRenderCodedErrorsInEnglish(t *testing.T) {
 		t.Fatal("plain text changed")
 	}
 }
+
+func TestAILeadingFlagsPolicy(t *testing.T) {
+	quiet := []string{
+		"git -C /srv/app status",
+		"git --no-pager log -n 5 --oneline",
+		"git -C /srv/app diff --no-ext-diff --no-textconv HEAD~1",
+		"git branch -a",
+		"systemctl --no-pager status nginx",
+		"systemctl --user status app",
+		"kubectl -n prod get pods",
+		"kubectl --all-namespaces get pods",
+	}
+	for _, cmd := range quiet {
+		for _, mode := range []string{"auto", "review"} {
+			if got := aiToolApproval(mode, "ssh_exec", "", cmd, "", false); got.Required {
+				t.Errorf("%s %q unexpectedly required approval: %+v", mode, cmd, got)
+			}
+		}
+	}
+	blocked := []string{
+		"git -c diff.external=evil status",
+		"git -C /root/.ssh status",
+		"git -C /srv/../etc status",
+		"kubectl --context=evil get pods",
+		"kubectl -n prod get secrets",
+	}
+	for _, cmd := range blocked {
+		for _, mode := range []string{"auto", "review"} {
+			if got := aiToolApproval(mode, "ssh_exec", "", cmd, "", false); !got.Required {
+				t.Errorf("%s %q unexpectedly bypassed approval", mode, cmd)
+			}
+		}
+	}
+}

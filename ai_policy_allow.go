@@ -242,6 +242,19 @@ func aiShellReadOnlyArgs(name string, args []string) bool {
 			return false
 		}
 	case "systemctl":
+		subIdx := 0
+		for subIdx < len(args) {
+			a := args[subIdx]
+			if a == "--no-pager" || a == "--user" || a == "--system" || a == "--full" || a == "-l" || a == "--no-legend" || a == "--plain" || a == "-q" || a == "--quiet" {
+				subIdx++
+				continue
+			}
+			break
+		}
+		if subIdx >= len(args) {
+			return false
+		}
+		sub = args[subIdx]
 		if !map[string]bool{"status": true, "list-units": true, "list-unit-files": true, "is-active": true, "is-enabled": true, "is-failed": true, "show": true, "cat": true, "list-timers": true, "--failed": true}[sub] {
 			return false
 		}
@@ -252,31 +265,96 @@ func aiShellReadOnlyArgs(name string, args []string) bool {
 			return false
 		}
 	case "kubectl":
+		subIdx := 0
+		for subIdx < len(args) {
+			a := args[subIdx]
+			if a == "-n" || a == "--namespace" {
+				if subIdx+1 >= len(args) || args[subIdx+1] == "" || strings.HasPrefix(args[subIdx+1], "-") || strings.ContainsAny(args[subIdx+1], "/\\ \t\r\n") {
+					return false
+				}
+				subIdx += 2
+				continue
+			}
+			if strings.HasPrefix(a, "--namespace=") || a == "-A" || a == "--all-namespaces" || a == "--no-headers" {
+				subIdx++
+				continue
+			}
+			if strings.HasPrefix(a, "-") {
+				return false
+			}
+			break
+		}
+		if subIdx >= len(args) {
+			return false
+		}
+		sub = args[subIdx]
 		if !map[string]bool{"get": true, "describe": true, "logs": true, "version": true, "top": true, "explain": true, "api-resources": true}[sub] ||
-			aiAnyShortFlags(args, "fw") || aiHasLongFlag(args, "--follow", "--watch", "--watch-only", "--kubeconfig", "--token") {
+			aiAnyShortFlags(args, "fw") || aiHasLongFlag(args, "--follow", "--watch", "--watch-only", "--kubeconfig", "--token", "--context", "--server") {
 			return false
 		}
 		if sub == "get" && regexp.MustCompile(`\bsecrets?\b`).MatchString(joined) {
 			return false
 		}
 	case "git":
+		subIdx := 0
+		for subIdx < len(args) {
+			a := args[subIdx]
+			if !strings.HasPrefix(a, "-") {
+				break
+			}
+			if a == "--no-pager" || a == "--bare" || a == "--literal-pathspecs" {
+				subIdx++
+				continue
+			}
+			var dir string
+			if a == "-C" {
+				if subIdx+1 >= len(args) {
+					return false
+				}
+				dir = args[subIdx+1]
+				subIdx += 2
+			} else if strings.HasPrefix(a, "-C") && len(a) > 2 {
+				dir = a[2:]
+				subIdx++
+			} else {
+				return false
+			}
+			if dir == "" || strings.ContainsAny(dir, "*?[]{}$`\x00") || aiPathIsSensitive(dir) {
+				return false
+			}
+			parent := false
+			for _, part := range strings.Split(strings.ReplaceAll(dir, "\\", "/"), "/") {
+				if part == ".." {
+					parent = true
+					break
+				}
+			}
+			if parent {
+				return false
+			}
+		}
+		if subIdx >= len(args) {
+			return false
+		}
+		sub = args[subIdx]
+		rest := args[subIdx+1:]
 		// --output writes a file; --ext-diff and --textconv run helper
 		// programs from the repository configuration.
-		if aiHasLongFlag(args, "--output", "--ext-diff", "--textconv", "--exec", "--upload-pack", "--open-files-in-pager", "--paginate") ||
-			aiAnyShortFlags(args[min(1, len(args)):], "oO") {
+		if aiHasLongFlag(rest, "--output", "--ext-diff", "--textconv", "--exec", "--upload-pack", "--open-files-in-pager", "--paginate") ||
+			aiAnyShortFlags(rest, "oO") {
 			return false
 		}
 		// Git may execute repository-configured diff.external / textconv helpers
 		// even when the user supplied no explicit --ext-diff or --textconv.
 		// Only allow diff-producing commands when both features are disabled.
-		if sub == "diff" || sub == "show" || sub == "log" && aiGitLogDisplaysDiff(args[1:]) {
-			if !aiGitDiffHelpersDisabled(args[1:]) {
+		if sub == "diff" || sub == "show" || sub == "log" && aiGitLogDisplaysDiff(rest) {
+			if !aiGitDiffHelpersDisabled(rest) {
 				return false
 			}
 		}
 		if !map[string]bool{"status": true, "log": true, "diff": true, "show": true, "rev-parse": true, "remote": true, "branch": true, "describe": true}[sub] ||
-			(sub == "branch" && len(args) > 1 && args[1] != "-a" && args[1] != "-r" && args[1] != "--list" && args[1] != "-v" && args[1] != "-vv") ||
-			(sub == "remote" && len(args) > 1 && args[1] != "-v") {
+			(sub == "branch" && len(rest) > 0 && rest[0] != "-a" && rest[0] != "-r" && rest[0] != "--list" && rest[0] != "-v" && rest[0] != "-vv") ||
+			(sub == "remote" && len(rest) > 0 && rest[0] != "-v") {
 			return false
 		}
 	case "ip":

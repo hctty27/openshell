@@ -4,6 +4,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 var aiShellContentReaders = map[string]bool{
@@ -14,6 +15,12 @@ var aiShellContentReaders = map[string]bool{
 
 var aiStdinCount = regexp.MustCompile(`^(-[0-9]+|-n[0-9]+|-c[0-9]+|--lines=[0-9]+|--bytes=[0-9]+)$`)
 var aiGrepStdinFlags = regexp.MustCompile(`^-[ivEFncwxoqs]+$`)
+var aiGrepStdinNumFlag = regexp.MustCompile(`^-[ABCm][0-9]+$`)
+var aiWCStdinFlags = regexp.MustCompile(`^-[lwcLm]+$`)
+var aiSortStdinFlags = regexp.MustCompile(`^-[bdfghinRrMuvz]+$`)
+var aiSortKeySpec = regexp.MustCompile(`^[0-9]+(,[0-9]+)?([bdfghinRrM])?$`)
+var aiUniqStdinFlags = regexp.MustCompile(`^-[cdiu]+$`)
+var aiCutRangeSpec = regexp.MustCompile(`^[0-9,-]+$`)
 
 // Shell syntax alone cannot prove the file actually opened by the remote
 // process. Rather than guessing the cwd, following symlinks in a separate
@@ -48,8 +55,58 @@ func aiShellFileAccessNeedsApproval(command string) bool {
 
 func aiShellStdinFilter(name string,args []string) bool {
 	switch name {
-	case "cat","wc","sort","uniq":
+	case "cat":
 		return len(args)==0
+	case "wc":
+		for _,a:=range args {
+			if !aiWCStdinFlags.MatchString(a) { return false }
+		}
+		return true
+	case "sort":
+		for i:=0; i<len(args); i++ {
+			a:=args[i]
+			switch {
+			case aiSortStdinFlags.MatchString(a):
+			case a=="-k":
+				if i+1>=len(args) || !aiSortKeySpec.MatchString(args[i+1]) { return false }
+				i++
+			case strings.HasPrefix(a,"-k") && len(a)>2:
+				if !aiSortKeySpec.MatchString(a[2:]) { return false }
+			case a=="-t":
+				if i+1>=len(args) || utf8.RuneCountInString(args[i+1])!=1 { return false }
+				i++
+			case strings.HasPrefix(a,"-t") && len(a)>2:
+				if utf8.RuneCountInString(a[2:])!=1 { return false }
+			default:
+				return false
+			}
+		}
+		return true
+	case "uniq":
+		for _,a:=range args {
+			if !aiUniqStdinFlags.MatchString(a) { return false }
+		}
+		return true
+	case "cut":
+		for i:=0; i<len(args); i++ {
+			a:=args[i]
+			switch {
+			case a=="-s":
+			case a=="-d":
+				if i+1>=len(args) || utf8.RuneCountInString(args[i+1])!=1 { return false }
+				i++
+			case strings.HasPrefix(a,"-d") && len(a)>2:
+				if utf8.RuneCountInString(a[2:])!=1 { return false }
+			case a=="-f" || a=="-c" || a=="-b":
+				if i+1>=len(args) || !aiCutRangeSpec.MatchString(args[i+1]) { return false }
+				i++
+			case (strings.HasPrefix(a,"-f") || strings.HasPrefix(a,"-c") || strings.HasPrefix(a,"-b")) && len(a)>2:
+				if !aiCutRangeSpec.MatchString(a[2:]) { return false }
+			default:
+				return false
+			}
+		}
+		return true
 	case "head","tail":
 		if len(args)==0{return true}
 		if len(args)==1{return aiStdinCount.MatchString(args[0])}
@@ -58,8 +115,21 @@ func aiShellStdinFilter(name string,args []string) bool {
 		}
 	case "grep","egrep","fgrep":
 		if len(args)==0{return false}
-		for _,a:=range args[:len(args)-1]{if !aiGrepStdinFlags.MatchString(a){return false}}
-		pattern:=args[len(args)-1]
+		pattern := ""
+		for i:=0; i<len(args); i++ {
+			a:=args[i]
+			switch {
+			case aiGrepStdinFlags.MatchString(a), aiGrepStdinNumFlag.MatchString(a):
+			case a=="-A" || a=="-B" || a=="-C" || a=="-m":
+				if i+1>=len(args) || !regexp.MustCompile(`^[0-9]+$`).MatchString(args[i+1]) { return false }
+				i++
+			case strings.HasPrefix(a,"-"):
+				return false
+			default:
+				if pattern != "" || i != len(args)-1 { return false }
+				pattern = a
+			}
+		}
 		// Quoted and unquoted shell words are normalized by the parser;
 		// expansion characters must not turn the pattern into file args.
 		return pattern!=""&&!strings.HasPrefix(pattern,"-")&&!strings.ContainsAny(pattern,"*?[]~{}$"+string(rune(96)))

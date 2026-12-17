@@ -265,3 +265,37 @@ func TestAITerminalLocksManualInput(t *testing.T) {
     }
     if !strings.Contains(input.String(),"echo manual") {t.Fatal("manual command did not resume")}
 }
+
+func TestAITerminalRunHandlesOutputWithoutTrailingNewline(t *testing.T) {
+	_, lease, input := newAITestLease()
+	lease.program = "shell"
+	lease.ready = true
+	lease.connection.readiness.observe([]byte("root@host:~# "))
+	input.onWrite = func(p []byte) {
+		source := string(p)
+		if !strings.Contains(source, "\\007\\n") {
+			t.Errorf("marker printf missing trailing newline: %q", source)
+		}
+		index := strings.Index(source, "OpenShellAI;")
+		if index < 0 {
+			return
+		}
+		token := strings.SplitN(source[index+len("OpenShellAI;"):], ";", 2)[0]
+		out := []byte(fmt.Sprintf(`{"ok":true}`+"\x1b]777;OpenShellAI;%s;0\x07\r\nroot@host:~# ", token))
+		lease.Observe(out)
+		lease.connection.readiness.observe(out)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	output, err := lease.Run(ctx, `printf '{"ok":true}'`)
+	if err != nil {
+		t.Fatalf("command without trailing newline failed: %v", err)
+	}
+	if !strings.Contains(output, `{"ok":true}`) || !strings.Contains(output, "exit status: 0") {
+		t.Fatalf("unexpected output: %q", output)
+	}
+	if lease.Failed() {
+		t.Fatal("lease should remain healthy")
+	}
+	lease.Release()
+}

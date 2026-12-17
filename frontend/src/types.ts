@@ -107,6 +107,7 @@ export interface AIToolCall {
 export interface AIMessage {
   role: "user" | "assistant" | "tool" | "system";
   content: string;
+  reasoning_content?: string;
   tool_calls?: AIToolCall[];
   tool_call_id?: string;
   /** Structured tool result status set by the backend (newer conversations). */

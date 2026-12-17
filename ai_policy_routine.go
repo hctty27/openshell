@@ -118,17 +118,21 @@ func aiShellSafeWorkingDirectory(words []string) bool {
 	if len(words) != 2 || words[0] != "cd" {
 		return false
 	}
-	dir := words[1]
+	dir := path.Clean(words[1])
 	if !path.IsAbs(dir) || strings.ContainsAny(dir, "*?[]{}$`") ||
-		aiPathIsSensitive(dir) || aiWriteIsSystem(dir) {
+		aiPathIsSensitive(dir) {
 		return false
 	}
-	for _, part := range strings.Split(dir, "/") {
+	for _, part := range strings.Split(words[1], "/") {
 		if part == ".." {
 			return false
 		}
 	}
-	return true
+	if strings.HasPrefix(dir, "/root/") {
+		sub := strings.TrimPrefix(dir, "/root/")
+		return sub != "" && !strings.HasPrefix(sub, ".")
+	}
+	return !aiWriteIsSystem(dir)
 }
 
 // aiShellWorkingDirectory extracts the first cd target from the narrowly

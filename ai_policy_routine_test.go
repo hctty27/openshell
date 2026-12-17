@@ -147,3 +147,18 @@ func TestAIShellWorkingDirectoryExtractionAndReplacement(t *testing.T) {
 		t.Fatalf("got command=%q ok=%v", got, ok)
 	}
 }
+
+func TestAIRoutineRootProjectSubdir(t *testing.T) {
+	if !aiShellRoutineOperation("cd /root/myapp && go test ./...") {
+		t.Fatalf("expected /root/myapp routine command to be allowed")
+	}
+	for _, rejected := range []string{
+		"cd /root && go test ./...",
+		"cd /root/.ssh && go test ./...",
+		"cd /root/.cache && ls",
+	} {
+		if aiShellRoutineOperation(rejected) {
+			t.Fatalf("expected %q to be rejected as a safe working directory", rejected)
+		}
+	}
+}

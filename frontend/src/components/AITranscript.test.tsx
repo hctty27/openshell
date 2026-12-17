@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { initializeI18n } from "../i18n";
 import AITranscript from "./AITranscript";
 import type { AIMessage } from "../types";
@@ -289,4 +289,55 @@ test("shows unconfirmed and failed async outcomes from structured snapshots", ()
   expect(screen.getByText("传输：失败")).toBeTruthy();
   expect(screen.getByText("20%")).toBeTruthy();
   expect(screen.getByText(/SSH ended without exit status/)).toBeTruthy();
+});
+
+test("renders collapsed history thinking blocks alongside Markdown and forwards Run clicks", () => {
+  const onRunCommand = vi.fn();
+  const { container } = render(
+    <AITranscript
+      onRunCommand={onRunCommand}
+      messages={[
+        { role: "user", content: "检查 nginx" },
+        {
+          role: "assistant",
+          reasoning_content: "Inspect service logs first.",
+          content: "<think>Verify port 80.</think>\n\n### Summary\n\n```bash\nnginx -t\n```",
+        },
+      ]}
+    />,
+  );
+
+  const details = container.querySelector("details.ai-reasoning--history") as HTMLDetailsElement;
+  expect(details).toBeTruthy();
+  expect(details.open).toBe(false);
+  expect(screen.getByText("思考过程")).toBeTruthy();
+  expect(details.textContent).toContain("Inspect service logs first.");
+  expect(details.textContent).toContain("Verify port 80.");
+  expect(screen.getByRole("heading", { level: 3, name: "Summary" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "运行" }));
+  expect(onRunCommand).toHaveBeenCalledWith("nginx -t");
+});
+
+test("renders collapsed thinking block above tool cards when tool-calling message includes reasoning", () => {
+  const { container } = render(
+    <AITranscript
+      messages={[
+        { role: "user", content: "check disk" },
+        {
+          role: "assistant",
+          reasoning_content: "Need filesystem usage before cleanup.",
+          content: "",
+          tool_calls: tool("df-1", "ssh_exec", { target: "t1", command: "df -h" }),
+        },
+        { role: "tool", tool_call_id: "df-1", status: "success", content: "Filesystem Size\nexit status: 0" },
+      ]}
+    />,
+  );
+
+  const details = container.querySelector("details.ai-reasoning--history") as HTMLDetailsElement;
+  expect(details).toBeTruthy();
+  expect(details.open).toBe(false);
+  expect(screen.getByText("Need filesystem usage before cleanup.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /终端命令/ })).toBeTruthy();
 });

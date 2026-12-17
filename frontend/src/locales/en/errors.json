@@ -416,5 +416,6 @@
   "zmodemDuplicateFileName": "Duplicate filename in selection: {{name}}",
   "zmodemTooManyFiles": "Select at most {{max}} files per ZMODEM upload",
   "zmodemPathNotFound": "Local file or folder no longer exists",
-  "zmodemOpenPathFailed": "Could not open the local folder"
+  "zmodemOpenPathFailed": "Could not open the local folder",
+  "aiTaskTimedOut": "Task timed out"
 }

@@ -1,6 +1,7 @@
 package sftp
 
 import (
+    "context"
     "errors"
     "os"
     "path"
@@ -14,12 +15,18 @@ import (
 // user-provided alias. Reject ambiguous server replies and paths involving
 // ".." or a still-unresolved symbolic link.
 func (m *Manager) AIResolveRemotePath(ref domain.ConnectionRef, name string) (resolved string, followedLink bool, err error) {
+    return m.AIResolveRemotePathContext(context.Background(), ref, name)
+}
+
+func (m *Manager) AIResolveRemotePathContext(ctx context.Context, ref domain.ConnectionRef, name string) (resolved string, followedLink bool, err error) {
+    if err = ctx.Err(); err != nil { return "", false, err }
     if err = validate("remote", name); err != nil { return "", false, err }
     for _, part := range strings.Split(name, "/") {
         if part == ".." {
             return "", false, errors.New("AI SFTP path must not contain ..; provide a direct absolute path")
         }
     }
+    if err = ctx.Err(); err != nil { return "", false, err }
     c, release, err := m.borrowRemote(ref)
     if err != nil { return "", false, err }
     defer release()
@@ -29,6 +36,7 @@ func (m *Manager) AIResolveRemotePath(ref domain.ConnectionRef, name string) (re
         current := ""
         linked := false
         for _, segment := range strings.Split(strings.TrimPrefix(path.Clean(name), "/"), "/") {
+            if err := ctx.Err(); err != nil { return false, err }
             current += "/" + segment
             info, statErr := c.Lstat(current)
             if statErr != nil { return false, statErr }
@@ -38,6 +46,7 @@ func (m *Manager) AIResolveRemotePath(ref domain.ConnectionRef, name string) (re
     }
     linked, err := check(name)
     if err != nil { return "", false, err }
+    if err = ctx.Err(); err != nil { return "", false, err }
 
     canonical, err := c.RealPath(name)
     if err != nil { return "", false, err }

@@ -56,18 +56,28 @@ func (cmd *terminalAICommand) consumeMySQL(p []byte) {
 	if len(state.tail) > 8192 {
 		state.tail = append([]byte(nil), state.tail[len(state.tail)-8192:]...)
 	}
-	visible := terminalAIOsc.ReplaceAllString(string(state.tail), "")
-	visible = terminalAIColor.ReplaceAllString(visible, "")
+	visible := stripTerminalControls(string(state.tail))
 	visible = strings.ReplaceAll(visible, "\r", "")
 	lines := strings.Split(visible, "\n")
 	if !state.seenResult {
+		var nonEcho strings.Builder
 		for _, line := range lines {
-			// Only a MySQL result row is a valid marker. The echoed SELECT
-			// containing the token must never complete the command.
-			if strings.TrimSpace(line) == "| "+state.marker+" |" {
+			row := strings.TrimSpace(line)
+			isEcho := strings.Contains(line, "SELECT '") || (strings.Contains(line, "__openshell_ai_done") && !strings.Contains(row, "__openshell_ai_done: "))
+			if isEcho {
+				continue
+			}
+			nonEcho.WriteString(strings.TrimRight(line, " \t"))
+			// Standard table row, vertical (\G) row, or batch (-N/-B) marker line.
+			if row == "| "+state.marker+" |" ||
+				row == state.marker ||
+				strings.HasSuffix(row, "__openshell_ai_done: "+state.marker) {
 				state.seenResult = true
 				break
 			}
+		}
+		if !state.seenResult && strings.Contains(nonEcho.String(), "| "+state.marker+" |") {
+			state.seenResult = true
 		}
 	}
 	if !state.seenResult { return }
@@ -79,6 +89,15 @@ func (cmd *terminalAICommand) consumeMySQL(p []byte) {
 	sentinel := "SELECT '" + state.marker + "' AS __openshell_ai_done;"
 	if index := strings.Index(output, sentinel); index >= 0 {
 		output = strings.TrimSpace(output[:index])
+	} else {
+		var cleaned []string
+		for _, line := range strings.Split(output, "\n") {
+			if strings.Contains(line, state.marker) {
+				continue
+			}
+			cleaned = append(cleaned, line)
+		}
+		output = strings.TrimSpace(strings.Join(cleaned, "\n"))
 	}
 	code := 0
 	for _, line := range strings.Split(output, "\n") {
@@ -106,7 +125,11 @@ func (lease *AITerminalLease) runMySQL(ctx context.Context, command string) (str
 		lease.mu.Unlock()
 		return "", apperror.New("aiTerminalCommandRunning", nil)
 	}
-	marker := "OPEN_SHELL_AI_MYSQL_" + strings.ReplaceAll(domain.NewID(), "-", "")
+	rawID := strings.ReplaceAll(domain.NewID(), "-", "")
+	if len(rawID) > 12 {
+		rawID = rawID[:12]
+	}
+	marker := "OPEN_SHELL_AI_MYSQL_" + rawID
 	running := &terminalAICommand{
 		done:make(chan terminalAIResult,1),
 		mysql:&mysqlAIState{marker:marker},

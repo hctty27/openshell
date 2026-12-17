@@ -48,6 +48,7 @@ type AIToolCall struct {
 type AIMessage struct {
 	Role string `json:"role"`
 	Content string `json:"content"`
+	ReasoningContent string `json:"reasoning_content,omitempty"`
 	ToolCalls []AIToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string `json:"tool_call_id,omitempty"`
 	// Status and ExitCode describe a tool result for the UI. They are not

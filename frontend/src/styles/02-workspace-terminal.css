@@ -392,7 +392,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  flex: 0 0 min(var(--workspace-panel-width, 420px), 65%, max(0px, calc(100% - 400px)));
+  flex: 0 0 min(var(--workspace-panel-width, 420px), 65%, max(min(280px, 65%), calc(100% - 400px)));
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -836,7 +836,7 @@
   .workspace-file-panel:has(.sftp-editor-docked:not([hidden])) {
     position: relative;
     inset: auto;
-    flex: 0 0 min(var(--workspace-panel-width, 420px), 62%, max(0px, calc(100% - 400px)));
+    flex: 0 0 min(var(--workspace-panel-width, 420px), 62%, max(min(280px, 62%), calc(100% - 400px)));
     width: auto;
     box-shadow: none;
   }

@@ -152,5 +152,21 @@
   "jobState_unknown": "待核对",
   "jobState_queued": "排队中",
   "transferProgressSnapshot": "传输进度快照",
-  "submittingApproval": "提交中…"
+  "submittingApproval": "提交中…",
+  "thinking": "思考中…",
+  "noSelectedSessions": "未选择会话",
+  "terminalDisconnected": "当前 SSH 会话已断开，重新连接后可继续使用终端 AI。",
+  "approvalTarget": "目标主机：{{name}}",
+  "approvalDiffOld": "修改前",
+  "approvalDiffNew": "修改后",
+  "approvalContentPreview": "写入内容预览",
+  "approvalPendingNotice": "终端 AI 正在等待执行审批",
+  "partialResponseCancelled": "部分回复（任务已取消）",
+  "retryLastPrompt": "重试",
+  "thoughtProcess": "思考过程",
+  "copyCode": "复制",
+  "copiedCode": "已复制",
+  "runInTerminal": "运行",
+  "runInTerminalTitle": "在终端中运行命令",
+  "jumpToBottom": "回到底部"
 }

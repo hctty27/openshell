@@ -1,8 +1,10 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock3, Layers, FilePenLine, FileText, FolderOpen, Terminal } from "lucide-react";
 import type { AIMessage, AIToolCall } from "../types";
 import { t } from "../i18n";
 import { useTranslation } from "react-i18next";
+import AIMarkdown from "./AIMarkdown";
+import { splitThinkContent } from "../features/ai/thinkContent";
 
 interface ToolStep {
   call: AIToolCall;
@@ -11,7 +13,7 @@ interface ToolStep {
 
 type TranscriptEntry =
   | { kind: "message"; id: string; message: AIMessage }
-  | { kind: "tools"; id: string; steps: ToolStep[]; note: string }
+  | { kind: "tools"; id: string; steps: ToolStep[]; note: string; reasoning?: string }
   | { kind: "orphan"; id: string; message: AIMessage };
 
 function buildTranscript(messages: AIMessage[]): TranscriptEntry[] {
@@ -44,10 +46,19 @@ function buildTranscript(messages: AIMessage[]): TranscriptEntry[] {
         if (result) consumed.add(result);
         return { call, result };
       });
-      entries.push({ kind: "tools", id: `tools-${index}`, steps, note: message.content });
+      const split = splitThinkContent(message.content, message.reasoning_content);
+      entries.push({
+        kind: "tools",
+        id: `tools-${index}`,
+        steps,
+        note: split.answer,
+        reasoning: split.thinking || undefined,
+      });
       continue;
     }
-    if (message.content) entries.push({ kind: "message", id: `message-${index}`, message });
+    if (message.content || (message.role === "assistant" && message.reasoning_content)) {
+      entries.push({ kind: "message", id: `message-${index}`, message });
+    }
   }
 
   // Tool responses may be emitted after other messages; render any unmatched
@@ -181,7 +192,7 @@ function groupRoutineCalls(entries: TranscriptEntry[]): DisplayEntry[] {
   return out;
 }
 
-function RoutineGroup({ count, children }: {count: number; children: ReactNode}) {
+const RoutineGroup = memo(function RoutineGroup({ count, children }: {count: number; children: ReactNode}) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
   return <div className="ai-step-routine">
@@ -193,7 +204,7 @@ function RoutineGroup({ count, children }: {count: number; children: ReactNode})
     </button>
     {expanded && <div id={id} className="ai-step-routine-content">{children}</div>}
   </div>;
-}
+});
 
 function toolState(call: AIToolCall, result?: AIMessage): ToolState {
   if (!result) return "running";
@@ -275,7 +286,7 @@ function toolIcon(call: AIToolCall) {
   }
 }
 
-function AIToolCard({ step, execution, note, awaitingApproval, pendingState = "running" }: {
+const AIToolCard = memo(function AIToolCard({ step, execution, note, awaitingApproval, pendingState = "running" }: {
   step: ToolStep;
   execution: "independent" | "terminal";
   note?: string;
@@ -340,15 +351,46 @@ function AIToolCard({ step, execution, note, awaitingApproval, pendingState = "r
       )}
     </div>
   );
-}
+});
 
-export default function AITranscript({ messages, execution = "independent", awaitingCallId, taskActive = true }: {
+const AssistantMessage = memo(function AssistantMessage({
+  message,
+  onRunCommand,
+}: {
+  message: AIMessage;
+  onRunCommand?(command: string): void;
+}) {
+  useTranslation("ai");
+  const split = useMemo(
+    () => splitThinkContent(message.content, message.reasoning_content),
+    [message.content, message.reasoning_content],
+  );
+  if (!split.thinking && !split.answer) return null;
+  return (
+    <>
+      {split.thinking && (
+        <details className="ai-reasoning ai-reasoning--history">
+          <summary>{t("ai:thoughtProcess")}</summary>
+          <pre>{split.thinking}</pre>
+        </details>
+      )}
+      {split.answer && (
+        <div className="ai-message ai-message--assistant">
+          <AIMarkdown content={split.answer} onRunCommand={onRunCommand} />
+        </div>
+      )}
+    </>
+  );
+});
+
+export default memo(function AITranscript({ messages, execution = "independent", awaitingCallId, taskActive = true, onRunCommand }: {
   messages: AIMessage[];
   execution?: "independent" | "terminal";
   /** Tool call that is paused until the user approves or rejects it. */
   awaitingCallId?: string;
   /** False for saved/finished conversations, so missing results are not running. */
   taskActive?: boolean;
+  onRunCommand?(command: string): void;
 }) {
   useTranslation("ai");
   const entries = useMemo(() => buildTranscript(messages), [messages]);
@@ -363,6 +405,12 @@ export default function AITranscript({ messages, execution = "independent", awai
   const renderTools = (entry: ToolEntry) => {
     const importantNote = importantToolNote(entry.note);
     return <div key={entry.id} className="ai-step-group" aria-label={t("ai:executionHistory")}>
+      {entry.reasoning && (
+        <details className="ai-reasoning ai-reasoning--history">
+          <summary>{t("ai:thoughtProcess")}</summary>
+          <pre>{entry.reasoning}</pre>
+        </details>
+      )}
       {importantNote && <p className="ai-step-warning">{entry.note}</p>}
       {entry.steps.map((step, index) => {
         const awaitingApproval = !!awaitingCallId && step.call.id === awaitingCallId && currentEntries.has(entry);
@@ -381,9 +429,12 @@ export default function AITranscript({ messages, execution = "independent", awai
       if (entry.kind === "orphan") return <details key={entry.id} className="ai-step-orphan">
         <summary>{t("ai:previousToolResults")}</summary><pre>{entry.message.content}</pre>
       </details>;
-      return <div className={`ai-message ai-message--${entry.message.role === "user" ? "user" : "assistant"}`} key={entry.id}>
-        <pre>{entry.message.content}</pre>
-      </div>;
+      if (entry.message.role === "user") {
+        return <div className="ai-message ai-message--user" key={entry.id}>
+          <pre>{entry.message.content}</pre>
+        </div>;
+      }
+      return <AssistantMessage key={entry.id} message={entry.message} onRunCommand={onRunCommand} />;
     })}
   </>;
-}
+});

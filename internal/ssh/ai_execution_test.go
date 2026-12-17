@@ -3,10 +3,13 @@ package sshclient
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/hctty27/openshell/internal/domain"
 	"github.com/hctty27/openshell/internal/testssh"
+	"golang.org/x/crypto/ssh"
 )
 
 func connectAIExecutionFixture(t *testing.T, mode string) (*Manager, domain.ConnectionRef, *testssh.Server) {
@@ -47,6 +50,9 @@ func TestAIExecutionModeFallsBackBeforeUserCommand(t *testing.T) {
 	if err != nil || mode != "terminal" {
 		t.Fatalf("expected terminal fallback, mode=%q err=%v", mode, err)
 	}
+	if !manager.connections[ref.TabID].aiExecProbed {
+		t.Fatal("definitive noexec refusal should be cached")
+	}
 }
 
 func TestAIExecutionModeNeverProbesKnownJumpServer(t *testing.T) {
@@ -80,5 +86,29 @@ func TestAIExecutionModeRejectsOldGeneration(t *testing.T) {
 	ref.Generation--
 	if _, err := manager.AIExecutionMode(context.Background(), ref); err == nil {
 		t.Fatal("stale SSH reference should not be executable")
+	}
+}
+
+type hangingProbeClient struct{ wait chan struct{} }
+
+func (h *hangingProbeClient) NewSession() (*ssh.Session, error) {
+	<-h.wait
+	return nil, errors.New("closed")
+}
+
+func TestProbeAIExecToleratesBannerNoiseAndDoesNotCacheTimeout(t *testing.T) {
+	out := &aiProbeOutput{}
+	banner := strings.Repeat("MOTD banner noise\n", 10)
+	delimited := "<<<OPEN_SHELL_AI_EXEC_abc123>>>"
+	_, _ = out.Write([]byte(banner + delimited + "\ntrailing\n"))
+	if !strings.Contains(string(out.data), delimited) {
+		t.Fatalf("probe output dropped delimited token: %q", string(out.data))
+	}
+
+	wait := make(chan struct{})
+	defer close(wait)
+	supported, definitive := probeAIExecWithTimeout(context.Background(), &hangingProbeClient{wait: wait}, 40*time.Millisecond)
+	if supported || definitive {
+		t.Fatalf("timeout returned supported=%v definitive=%v, want (false, false)", supported, definitive)
 	}
 }

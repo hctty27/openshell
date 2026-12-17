@@ -1,6 +1,7 @@
 package sftp
 
 import (
+    "context"
     "errors"
     "fmt"
     "os"
@@ -126,6 +127,11 @@ func (m *Manager) Homes(ref domain.ConnectionRef) (Paths, error) {
     return Paths{Local: home, Remote: remoteHome}, nil
 }
 func (m *Manager) List(ref domain.ConnectionRef, side, directory string) ([]Entry, error) {
+    return m.ListContext(context.Background(), ref, side, directory)
+}
+
+func (m *Manager) ListContext(ctx context.Context, ref domain.ConnectionRef, side, directory string) ([]Entry, error) {
+    if err := ctx.Err(); err != nil { return nil, err }
     if err := validate(side, directory); err != nil { return nil, err }
     if _, err := m.lookup(ref); err != nil { return nil, err }
     var infos []os.FileInfo
@@ -134,6 +140,7 @@ func (m *Manager) List(ref domain.ConnectionRef, side, directory string) ([]Entr
         if err != nil { return nil, err }
         infos = make([]os.FileInfo, 0, len(entries))
         for _, ent := range entries {
+            if err := ctx.Err(); err != nil { return nil, err }
             info, err := ent.Info()
             if err != nil { return nil, err }
             infos = append(infos, info)
@@ -142,11 +149,13 @@ func (m *Manager) List(ref domain.ConnectionRef, side, directory string) ([]Entr
         c, release, err := m.borrowRemote(ref)
         if err != nil { return nil, err }
         defer release()
-        infos, err = c.ReadDir(directory)
+        if err := ctx.Err(); err != nil { return nil, err }
+        infos, err = c.ReadDirContext(ctx, directory)
         if err != nil { return nil, err }
         out := make([]Entry, 0, len(infos))
         resolved := 0
         for _, info := range infos {
+            if err := ctx.Err(); err != nil { return nil, err }
             entry := makeEntry(directory, info, true)
             if entry.IsSymlink && resolved < maxResolvedSymlinks {
                 resolved++
@@ -161,6 +170,7 @@ func (m *Manager) List(ref domain.ConnectionRef, side, directory string) ([]Entr
     out := make([]Entry, 0, len(infos))
     resolved := 0
     for _, info := range infos {
+        if err := ctx.Err(); err != nil { return nil, err }
         entry := makeEntry(directory, info, false)
         if entry.IsSymlink && resolved < maxResolvedSymlinks {
             resolved++

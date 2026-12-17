@@ -9,17 +9,22 @@ interface Props {
   mode: AIExecutionMode;
   disabled: boolean;
   modeDisabled?: boolean;
+  panelOpen?: boolean;
   onModeChange(mode: AIExecutionMode): void;
 }
 
 const modes: AIExecutionMode[] = ["review", "auto"];
 
-export default function AISendControl({ mode, disabled, modeDisabled = false, onModeChange }: Props) {
+export default function AISendControl({ mode, disabled, modeDisabled = false, panelOpen = true, onModeChange }: Props) {
   useTranslation("ai");
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuID = useId();
+
+  useEffect(() => {
+    if (modeDisabled || !panelOpen) setOpen(false);
+  }, [modeDisabled, panelOpen]);
 
   useEffect(() => {
     if (!open) return;

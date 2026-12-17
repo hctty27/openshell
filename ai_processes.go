@@ -294,6 +294,19 @@ func aiProcessResult(value any) aiToolResult {
 	return aiToolResult{Output: string(data), Status: "success"}
 }
 
+func aiProcessOutputResult(out aiProcessOutput) aiToolResult {
+	result := aiProcessResult(out)
+	switch out.State {
+	case "unknown":
+		result.Status = "unknown"
+	case "failed":
+		result.Status = "failed"
+	case "cancelled":
+		result.Status = "cancelled"
+	}
+	return result
+}
+
 func aiProcessSnapshotResult(snapshot aiProcessSnapshot) aiToolResult {
 	result := aiProcessResult(snapshot)
 	switch snapshot.State {
@@ -339,7 +352,7 @@ func executeAIProcessOutput(_ *App, ctx context.Context, in aiToolExecutionConte
 	if err != nil { return aiToolFailed(err.Error()) }
 	out, err := p.output(ctx, in.args.Offset, wait)
 	if err != nil { return aiToolFailed(err.Error()) }
-	return aiProcessSnapshotResult(out.aiProcessSnapshot)
+	return aiProcessOutputResult(out)
 }
 
 func executeAIProcessTerminate(_ *App, _ context.Context, in aiToolExecutionContext) aiToolResult {

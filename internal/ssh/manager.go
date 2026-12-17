@@ -120,9 +120,11 @@ func (m *Manager) Connect(ctx context.Context, tab string, s domain.Session, aut
 		cancel()
 	}
 	var oldClient *connection
+	var oldAI *AITerminalLease
 	if old := m.connections[tab]; old != nil {
 		cancelNativeTerminalTransferLocked(old)
 		if old.keepaliveCancel != nil { old.keepaliveCancel() }
+		oldAI = old.aiController
 		oldClient = old
 		delete(m.connections, tab)
 	}
@@ -131,6 +133,7 @@ func (m *Manager) Connect(ctx context.Context, tab string, s domain.Session, aut
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	m.connecting[tab] = cancel
 	m.mu.Unlock()
+	if oldAI != nil { oldAI.Release() }
 	if oldClient != nil { closeSSHConnection(oldClient) }
 	defer func() {
 		cancel()
@@ -199,11 +202,13 @@ func (m *Manager) Connect(ctx context.Context, tab string, s domain.Session, aut
 		m.mu.Lock()
 		if m.connections[tab] == c {
 			cancelNativeTerminalTransferLocked(c)
+			aiCtrl := c.aiController
 			delete(m.connections, tab)
 			if c.keepaliveCancel != nil { c.keepaliveCancel() }
 			reason := c.disconnectReason
 			if reason == "" { reason = classifyDisconnect(err) }
 			m.mu.Unlock()
+			if aiCtrl != nil { aiCtrl.Release() }
 			m.emit("ssh:connection-lost", map[string]any{"ref": ref, "reason": reason})
 			m.emit("ssh:disconnected", ref)
 		} else {
@@ -263,10 +268,11 @@ func (m *Manager) Disconnect(ref domain.ConnectionRef) error {
 		return nil
 	}
 	cancelNativeTerminalTransferLocked(c)
+	aiCtrl := c.aiController
 	delete(m.connections, ref.TabID)
 	if c.keepaliveCancel != nil { c.keepaliveCancel() }
 	m.mu.Unlock()
-	if c.aiController != nil { c.aiController.Release() }
+	if aiCtrl != nil { aiCtrl.Release() }
 	closeForwardListeners(c)
 	e := c.client.Close()
 	closeHopClients(c.hops)
@@ -280,15 +286,17 @@ func (m *Manager) Close() {
 	live := m.connections
 	m.connecting = map[string]context.CancelFunc{}
 	m.connections = map[string]*connection{}
+	controllers := make([]*AITerminalLease, 0, len(live))
 	for _, c := range live {
 		cancelNativeTerminalTransferLocked(c)
 		if c.keepaliveCancel != nil { c.keepaliveCancel() }
+		if c.aiController != nil { controllers = append(controllers, c.aiController) }
 	}
 	m.mu.Unlock()
 
 	for _, cancel := range pending { cancel() }
+	for _, aiCtrl := range controllers { aiCtrl.Release() }
 	for _, c := range live {
-		if c.aiController != nil { c.aiController.Release() }
 		closeSSHConnection(c)
 	}
 }
@@ -319,14 +327,16 @@ func (m *Manager) CancelTab(tab string) {
 		delete(m.connecting, tab)
 	}
 	c := m.connections[tab]
+	var aiCtrl *AITerminalLease
 	if c != nil {
 		cancelNativeTerminalTransferLocked(c)
+		aiCtrl = c.aiController
 		delete(m.connections, tab)
 		if c.keepaliveCancel != nil { c.keepaliveCancel() }
 	}
 	m.mu.Unlock()
+	if aiCtrl != nil { aiCtrl.Release() }
 	if c != nil {
-		if c.aiController != nil { c.aiController.Release() }
 		closeSSHConnection(c)
 	}
 }

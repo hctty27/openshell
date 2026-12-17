@@ -74,15 +74,29 @@ func aiRetryDelay(err error,attempt int) (time.Duration,bool){
 
 type aiCompletionAttemptFunc func(context.Context,bool,func(string))(store.AIMessage,int,error)
 
+type aiCompletionCallbacksAttemptFunc func(context.Context,bool,func(string),func(string))(store.AIMessage,int,error)
+
 // Only replay model-generation requests before visible output. No tool is
 // executed by this layer. A provider may still charge for repeated generation.
 func aiRetryCompletion(ctx context.Context,onDelta func(string),attempt aiCompletionAttemptFunc,wait func(context.Context,time.Duration)error)(store.AIMessage,int,error){
-	withUsage:=true
+	return aiRetryCompletionWithOptions(ctx,true,onDelta,nil,attempt,wait)
+}
+
+func aiRetryCompletionWithOptions(ctx context.Context,initialUsage bool,onDelta func(string),onUsageUnsupported func(),attempt aiCompletionAttemptFunc,wait func(context.Context,time.Duration)error)(store.AIMessage,int,error){
+	return aiRetryCompletionWithCallbacks(ctx,initialUsage,onDelta,nil,onUsageUnsupported,
+		func(ctx context.Context,usage bool,emit,_ func(string))(store.AIMessage,int,error){
+			return attempt(ctx,usage,emit)
+		},wait)
+}
+
+func aiRetryCompletionWithCallbacks(ctx context.Context,initialUsage bool,onDelta,onReasoning func(string),onUsageUnsupported func(),attempt aiCompletionCallbacksAttemptFunc,wait func(context.Context,time.Duration)error)(store.AIMessage,int,error){
+	withUsage:=initialUsage
 	for n:=0;n<aiRequestAttempts;n++{
 		if err:=ctx.Err();err!=nil{return store.AIMessage{},0,err}
 		visible:=false
 		emit:=func(delta string){if delta!=""{visible=true;if onDelta!=nil{onDelta(delta)}}}
-		msg,usage,err:=attempt(ctx,withUsage,emit)
+		emitReasoning:=func(delta string){if delta!=""{visible=true;if onReasoning!=nil{onReasoning(delta)}}}
+		msg,usage,err:=attempt(ctx,withUsage,emit,emitReasoning)
 		if err==nil{return msg,usage,nil}
 		if ctx.Err()!=nil{return store.AIMessage{},0,ctx.Err()}
 		if visible{return msg,usage,err}
@@ -93,6 +107,7 @@ func aiRetryCompletion(ctx context.Context,onDelta func(string),attempt aiComple
 			lower:=strings.ToLower(api.detail)
 			if strings.Contains(lower,"stream_options")||strings.Contains(lower,"include_usage"){
 				withUsage=false
+				if onUsageUnsupported!=nil{onUsageUnsupported()}
 				if n+1<aiRequestAttempts{continue}
 			}
 		}
