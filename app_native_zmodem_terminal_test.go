@@ -271,7 +271,14 @@ func TestZmodemNativeDialogsAndSessionDirMemory(t *testing.T) {
 		t.Fatal("expected rejection when download folder is a regular file")
 	}
 
-	if os.Geteuid() != 0 {
+	// Nonexistent download folder is rejected on all platforms.
+	missingDir := filepath.Join(t.TempDir(), "missing-subdir")
+	a.pickZmodemDownloadDir = func(dir, title string) (string, error) { return missingDir, nil }
+	if _, err := a.NativeZmodemChooseDownloadDir(first.ID, first.Name); err == nil {
+		t.Fatal("expected rejection for nonexistent download folder")
+	}
+
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		readOnlyDir := filepath.Join(t.TempDir(), "ro")
 		if err := os.Mkdir(readOnlyDir, 0o500); err != nil {
 			t.Fatal(err)
