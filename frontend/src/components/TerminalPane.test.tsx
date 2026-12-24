@@ -252,30 +252,9 @@ test("soft clear keeps 10000 lines and preserves history only on normal screen",
   expect(term.parser.csiHandlers.size).toBe(0);
 });
 
-test("keeps history viewport on typing and returns to live output on submission", async () => {
+test("enables xterm scrolling to live output on the first user input", () => {
   renderTerminal();
-  const term = refs.terms[0];
-  expect(term.options.scrollback).toBe(10000);
-  expect(term.options.scrollOnEraseInDisplay).toBe(true);
-  expect(term.options.scrollOnUserInput).toBe(false);
-
-  term.onDataCallback("pwd");
-  term.onDataCallback("\x1b[A");
-  term.onDataCallback("\x7f");
-  expect(term.scrollToBottom).not.toHaveBeenCalled();
-
-  term.onDataCallback("\r");
-  term.onDataCallback("\x03");
-  term.onDataCallback("\x0c");
-  expect(term.scrollToBottom).toHaveBeenCalledTimes(3);
-
-  term.buffer.active.type = "alternate";
-  term.onDataCallback("\r");
-  expect(term.scrollToBottom).toHaveBeenCalledTimes(3);
-
-  await act(async () => {
-    await Promise.resolve();
-  });
+  expect(refs.terms[0].options.scrollOnUserInput).toBe(true);
 });
 
 test("copies selected text on left mouse release, but not when disabled", async () => {
