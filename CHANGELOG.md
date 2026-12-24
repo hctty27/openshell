@@ -2,6 +2,10 @@
 
 ## 未发布
 
+## 1.0.51 — 2026-12-24
+
+- 终端上翻查看历史后，输入第一个字符或粘贴内容即可回到底部，无需按回车键。（#344）
+
 ## 1.0.50 — 2026-12-17
 
 - feat(ai): improve streaming stability, terminal readiness, approval UX and safe Markdown rendering (#343)
